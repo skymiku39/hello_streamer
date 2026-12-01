@@ -1,6 +1,6 @@
 # PROGRESS
 
-最後更新：2026-12-01
+最後更新：2026-12-02
 
 待辦一律放 GitHub issues（標題前綴 `[P1]`–`[P3]`，待觀察者加 `needs-observation` label）。一個 issue 對一個分支對一個 PR，PR 內文寫 `Closes #n`。本檔只留決策、現行規則與部署紀錄。
 
@@ -63,8 +63,9 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
 | 11/17 10:46 | #91 點數位置上限的獨立開關（PR #92），部署版開啟 | `95ca461` | `..._20261117_pre-points-switch`（含 config.json） |
 | 11/17 14:42 | 11/17 第二輪稽核：PR #93–#112（#49、#58、#66 與 16 個修正） | `54eda65` | `..._20261117_pre-audit-fixes`（含 config.json） |
 | 12/01 21:07 | v1.3.3（程式與 `54eda65` 相同，只有版本號） | `c32e14a` | `..._20261201_pre-v1.3.3`（含 config.json） |
+| 12/02 02:42 | #116–#119：#2000 整頁重載後備、停滯重啟保留其他台計時、恢復期間的診斷 log（PR #120–#123） | `bfb59a5` | `..._20261202_pre-player-2000-fixes`（含 config.json） |
 
-目前部署內容等同 v1.3.3 tag（`c32e14a`）：exe 與 `_internal` 共 1060 個檔案與 `dist` 雜湊一致；`_internal\VCRUNTIME140_1.dll` 是舊版殘留（`VCRUNTIME140.dll` 被鎖住導致舊 `_internal` 沒刪乾淨），新版不使用。12/01 確認鎖住 `VCRUNTIME140.dll` 的是程式開的專用 profile Chrome（停掉 HelloStreamer 後它還活著並載入了這個 DLL），所以每次部署都刪不掉；雜湊相同，不影響。
+目前部署內容等同 `main` 的 `bfb59a5`（v1.3.3 + #116–#119，版本號仍是 1.3.3）：exe 與 `_internal` 共 1060 個檔案與 `dist` 雜湊一致；`_internal\VCRUNTIME140_1.dll` 是舊版殘留（`VCRUNTIME140.dll` 被鎖住導致舊 `_internal` 沒刪乾淨），新版不使用。12/01 確認鎖住 `VCRUNTIME140.dll` 的是程式開的專用 profile Chrome（停掉 HelloStreamer 後它還活著並載入了這個 DLL），所以每次部署都刪不掉；雜湊相同，不影響。
 
 12/01 21:07 部署 v1.3.3 後：`runtime-session.json` 的 version 為 1.3.3；啟動時 attach 了 5 個復原視窗，之後受管視窗剩 2 個；gracya_leejia、hanasakich 兩台先遇到 `profile_nondebug`，帶埠重開後 12 秒探索逾時，21:08:22 出現 `Twitch browser has no debugging endpoint; restarting playback windows`，關窗重開後 2.5 秒內兩台 attach、播放就緒，瀏覽器主程序帶 `--remote-debugging-port=62002`。這是 #21「瀏覽器還活著、需要關窗重開」那條路徑第一次實際發生，不需手動處理。`Skipped duplicate pending action` 0 行。
 
@@ -101,16 +102,16 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
 - 2026-11-17 runrunluna 斷連續觀看（VOD 2930986222，08:34–09:38）：程式全程開窗、page assist 正常，但整場 0 點數、0 寶箱，09:05 的 30 分鐘無點數 F5 也沒用；同時段 neipuduck、sumitaninasi 各 17 次點數上升。原因：優先清單在 11/16 晚間被清空，舊版以「清單非空」當分配開關，分配整個停用（08:00–10:46 沒有任何分配動作，7 次開窗全是 `open_keep`），同時開 3 台而第 3 台不被認列。不是負載問題。同期 hayabi_zr 10:18–10:46 也是 0 點數（部署後才拿到位置）。#91 部署（10:46）後 11 個開播頻道都有點數與寶箱。
   - 補救：Twitch 首頁「保住您的連續紀錄」會帶到漏掉那場的 VOD，11/18 01:15 在使用者的 Chrome 播放約 6 分鐘（VOD 第 407 秒）後提示消失、重新載入也沒再出現；連續天數未直接確認。Twitch 沒寫需要看多久，6 分鐘只是這次的觀察。
 
-- 2026-12-01 下午 hayabi_zr 37 分鐘、neipuduck 20 分鐘沒點數（14:36–15:16），尚未修正（#116–#119）：
+- 2026-12-01 下午 hayabi_zr 37 分鐘、neipuduck 20 分鐘沒點數（14:36–15:16），已修正（#116–#119）：
   - 直接原因：播放器出現 #2000 且找不到重載按鈕時，`PlayerRecovery.active` 會一直是 True（`twitch_player_recovery.py` 的 `reload_button_unavailable` 分支不排重試、不扣額度，只有影片時間前進或整頁 reload 才解除），而 `active` 期間 page assist 的排程刷新、領寶箱、停格 F5、無點數 F5、periodic page check 全部停用，只能等分配的 20 分鐘停滯重啟。log 涵蓋的 36 小時內 6 次 #2000（kspksp、karlylinnea、neipuduck×2、hayabi_zr×2）全是 `attempt=0/3`，沒有一次按到按鈕，都靠停滯重啟才恢復。為什麼找不到按鈕查不到（log 沒有當時的 DOM）。
   - 拖到 37 分鐘的原因：`claim_registry.consume_stall_restart` 重啟時把所有佔位者的停滯計時歸零，hayabi_zr 本來 14:59:20 該觸發，被 14:56:31 neipuduck 的重啟延到 15:16:31。
   - 同時段輪詢變慢（最長 99 秒）：12/01 下午的型態是執行緒卡在 `poll_cycle.py` 兩個相鄰的 log 呼叫之間，不是平台查詢慢；11/30 那 190 次則全是 tier-1 查詢慢。系統層級原因查不到（同時段 Windows 有 Resource Exhaustion Detector 啟動 14:36–15:04；D 槽是機械硬碟），屬推論。#2000 有 2 次發生時輪詢並不慢，兩者不是必然相關。
-  - 修正（12/02，PR 待合併、尚未部署；四個合在一起本機完整測試 3.14 與 3.11 都是 1710 passed）：
+  - 修正（12/02 合併並於 02:42 部署；四個合在一起本機完整測試 3.14 與 3.11 都是 1710 passed）：
     - #116（PR #121）：重載按鈕持續 2 分鐘不可用、錯誤消失卻沒進度或按鈕額度耗盡時，整頁重載並沿用 F5 驗證，每頁最多 2 次，只有通過驗證的播放進度補回次數；出錯前已暫停或確認離線不重載。決策：放寬 `docs/twitch-player-recovery.md` 原本的「不以整頁刷新代替」（使用者要求完成 #116，Claude 選的做法與數值）。原因：按鈕路線實測 6 次全失敗，而恢復狀態會擋住其他自救；2 分鐘涵蓋整條按鈕路線（5+12+15+12+30+12 秒），上限 2 次避免壞掉的頁面無限重載。
     - #117（PR #120）：停滯重啟只把觸發的那台重新計時，其他佔位者保留已等的時間，重啟後 7 分鐘（`STALL_RESTART_GRACE_SECONDS`）內不再觸發。7 分鐘是 Claude 選的值：一次點數間隔約 5 分鐘加上重開與載入。
     - #118（PR #122，疊在 #121 上）：找不到按鈕時每次恢復記一行播放器可見按鈕與文字。
     - #119（PR #123，疊在 #122 上）：恢復期間每 30 秒記 periodic page check、狀態不變每 5 分鐘重記、播放器 60 秒未就緒記一行。
-    - 合併順序：#120 獨立；#121 → #122 → #123。合併後要重新打包部署才會生效。
+    - 12/02 02:42 部署後：hanasakich、yuuminkling 兩台先遇到 `profile_nondebug`，1 秒後 attach、播放就緒，第一輪 `Poll complete` 正常。實際的 #2000 還沒有在新版上發生過，整頁重載後備只經過單元測試與模擬 DOM 驗證；下次發生時看 log 的 `action=page_reload`、`reload button unavailable` 與之後有沒有 `media_time_advanced` 或點數上升。
 
 ## 注意事項
 - 已知平台限制：11/06 的領取測試記錄過 `claim_platform_block: IntegrityCheckFailed`（原始檔在 `artifacts/`，12/01 已清掉）。
