@@ -24,7 +24,7 @@
 
 ## 記錄與手動處理
 
-log 記錄 `code=2000`、`attempt=N/3`、`action` 及 `result`。`clicked_unverified` 只代表按鈕操作完成，`media_time_advanced` 才代表本機播放恢復的證據。主畫面提示區提供重試中、尚未確認恢復、重試耗盡三種狀態，支援既有的五種介面語言。
+log 記錄 `code=2000`、`attempt=N/3`、`action` 及 `result`。`clicked_unverified` 只代表按鈕操作完成，`media_time_advanced` 才代表本機播放恢復的證據。找不到可用的重載按鈕時，每次恢復另記一行 `reload button unavailable`：可用按鈕數（`usable`）、文字符合的按鈕數（`labelled`）、播放器內可見按鈕數與前 8 個標籤，以及播放器可見文字的前 200 字。主畫面提示區提供重試中、尚未確認恢復、重試耗盡三種狀態，支援既有的五種介面語言。
 
 持續失敗時，可先手動重載播放器，再檢查網路、VPN／代理及擴充套件。這些是排查方向，不能由 #2000 本身斷定原因。手動恢復後也必須通過影片時間驗證，程式才會清除提示。
 
