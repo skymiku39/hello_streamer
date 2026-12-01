@@ -91,7 +91,7 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
 6. 重啟時出現 `reason=profile_nondebug` 屬正常，程式會自動帶埠重開（#21）。若之後數分鐘仍沒有 `attached via CDP`，才手動結束 `--user-data-dir=D:\Tools\HelloStreamer\browser_profile` 的所有 chrome.exe，等分配重開，確認主程序帶 `--remote-debugging-port` 且 page assist 有 `attached via CDP`。
 
 ## 本機運行環境
-- 實際運行：`D:\Tools\HelloStreamer\HelloStreamer.exe`；資料與 log 在同資料夾（`logs/`、`config.json`、`browser_profile/`）。repo 內 `logs/` 是 10/14 的舊 log。
+- 實際運行：`D:\Tools\HelloStreamer\HelloStreamer.exe`；資料與 log 在同資料夾（`logs/`、`config.json`、`browser_profile/`）。repo 內已沒有 `logs/`（12/01 清掉 10/14 的舊 log）。
 - 設定：`monitor_mode=trigger`、`claim_channel_points=true`，2 個點數位置。
 
 ## 已結調查（紀錄）
@@ -101,8 +101,14 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
 - 2026-11-17 runrunluna 斷連續觀看（VOD 2930986222，08:34–09:38）：程式全程開窗、page assist 正常，但整場 0 點數、0 寶箱，09:05 的 30 分鐘無點數 F5 也沒用；同時段 neipuduck、sumitaninasi 各 17 次點數上升。原因：優先清單在 11/16 晚間被清空，舊版以「清單非空」當分配開關，分配整個停用（08:00–10:46 沒有任何分配動作，7 次開窗全是 `open_keep`），同時開 3 台而第 3 台不被認列。不是負載問題。同期 hayabi_zr 10:18–10:46 也是 0 點數（部署後才拿到位置）。#91 部署（10:46）後 11 個開播頻道都有點數與寶箱。
   - 補救：Twitch 首頁「保住您的連續紀錄」會帶到漏掉那場的 VOD，11/18 01:15 在使用者的 Chrome 播放約 6 分鐘（VOD 第 407 秒）後提示消失、重新載入也沒再出現；連續天數未直接確認。Twitch 沒寫需要看多久，6 分鐘只是這次的觀察。
 
+- 2026-12-01 下午 hayabi_zr 37 分鐘、neipuduck 20 分鐘沒點數（14:36–15:16），尚未修正：
+  - 直接原因：播放器出現 #2000 且找不到重載按鈕時，`PlayerRecovery.active` 會一直是 True（`twitch_player_recovery.py` 的 `reload_button_unavailable` 分支不排重試、不扣額度，只有影片時間前進或整頁 reload 才解除），而 `active` 期間 page assist 的排程刷新、領寶箱、停格 F5、無點數 F5、periodic page check 全部停用，只能等分配的 20 分鐘停滯重啟。log 涵蓋的 36 小時內 6 次 #2000（kspksp、karlylinnea、neipuduck×2、hayabi_zr×2）全是 `attempt=0/3`，沒有一次按到按鈕，都靠停滯重啟才恢復。為什麼找不到按鈕查不到（log 沒有當時的 DOM）。
+  - 拖到 37 分鐘的原因：`claim_registry.consume_stall_restart` 重啟時把所有佔位者的停滯計時歸零，hayabi_zr 本來 14:59:20 該觸發，被 14:56:31 neipuduck 的重啟延到 15:16:31。
+  - 同時段輪詢變慢（最長 99 秒）：12/01 下午的型態是執行緒卡在 `poll_cycle.py` 兩個相鄰的 log 呼叫之間，不是平台查詢慢；11/30 那 190 次則全是 tier-1 查詢慢。系統層級原因查不到（同時段 Windows 有 Resource Exhaustion Detector 啟動 14:36–15:04；D 槽是機械硬碟），屬推論。#2000 有 2 次發生時輪詢並不慢，兩者不是必然相關。
+  - 建議的修正方向（待使用者決定是否開 issue）：恢復狀態加時限後改走整頁 F5（與 `docs/twitch-player-recovery.md`「不以整頁刷新代替」衝突，需決策）；停滯重啟只歸零被重啟那台的計時；找不到按鈕時記錄播放器可見文字與按鈕數量；恢復期間也輸出 periodic check。
+
 ## 注意事項
-- 已知平台限制：`artifacts/functional-fixes-20261106/final-claim-test-summary.json` 記錄 `claim_platform_block: IntegrityCheckFailed`。
-- 根目錄有大量本機產物（logs、browser_profile、artifacts、build、dist、seen_videos.db*），不要當成程式碼讀。
+- 已知平台限制：11/06 的領取測試記錄過 `claim_platform_block: IntegrityCheckFailed`（原始檔在 `artifacts/`，12/01 已清掉）。
+- 根目錄仍有本機產物（build、dist、config.json、seen_videos.db*、debug-reorder.log），不要當成程式碼讀。12/01 經使用者同意清掉：repo 的 artifacts、release、work、backups、舊 logs、舊 browser_profile、build 與 dist 的舊建置；部署目錄裡 9/18 的原始碼副本、`.venv`、`backups`、`browser_profile_watch_only`、`debug-reorder.log`；`D:\skymiku` 下的 `hello_streamer-backups`、`hello_streamer_consolidation`、`hello_streamer_recovery`。`D:\Tools` 的 `HelloStreamer_backup_*` 沒有動。
 - 不保證 Twitch 認列觀看、點數或 Watch Streak（README／RELEASE_NOTES 已聲明）。
 - 主要文件：`README.md`、`RELEASE_NOTES.md`、`docs/`（cdp-startup、twitch-player-recovery、state-machines-and-settings、watch-streak-observation 等）。
