@@ -40,6 +40,10 @@ _SERVED: set[str] = set()
 # the watch is not being counted.
 STALLED_SLOT_SECONDS = 20 * 60.0
 STALL_RESTART_LIMIT = 2
+# A restart reopens every slot window. A holder that was not the one restarted
+# gets one credit interval plus reopening and loading before its own stall
+# can fire, but keeps the time it had already gone without credit (#117).
+STALL_RESTART_GRACE_SECONDS = 7 * 60.0
 _STALL_RESTARTS: dict[str, int] = {}
 # Passive watch credit arrives about every five minutes.
 POINTS_INCREASES_FOR_TURN = 2
@@ -185,9 +189,12 @@ def track_slot_holders(
 def consume_stall_restart(names: Iterable[str], *, now: float | None = None) -> None:
     """Spend one stall restart for each name; the caller restarts the windows.
 
-    The restart covers every slot window, so every holder of the last
-    ``track_slot_holders`` call starts a new stall wait. ``now`` defaults to
-    the time of that call.
+    Each name starts a new stall wait. The restart covers every slot window,
+    so the other holders of the last ``track_slot_holders`` call are not
+    reported again for ``STALL_RESTART_GRACE_SECONDS``; they keep the rest of
+    their wait, because the restart may not have fixed them (#117, 2026-12-01:
+    a full reset left a dead window uncredited for 37 minutes). ``now``
+    defaults to the time of that call.
     """
     keys = {name.strip().lower() for name in names}
     with _LOCK:
@@ -199,9 +206,14 @@ def consume_stall_restart(names: Iterable[str], *, now: float | None = None) -> 
             current = time.monotonic()
         for key in keys:
             _STALL_RESTARTS[key] = _STALL_RESTARTS.get(key, 0) + 1
+        grace_floor = current - (STALLED_SLOT_SECONDS - STALL_RESTART_GRACE_SECONDS)
         for key in _LAST_HOLDERS | keys:
-            if key in _SLOT_SINCE:
+            if key not in _SLOT_SINCE:
+                continue
+            if key in keys:
                 _SLOT_SINCE[key] = current
+            else:
+                _SLOT_SINCE[key] = max(_SLOT_SINCE[key], grace_floor)
 
 
 # A managed browser without a debugging endpoint cannot be repaired by
