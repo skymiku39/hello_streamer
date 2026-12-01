@@ -1834,6 +1834,13 @@ class _PageAssistWorker:
             self._player_recovery.step(client)
             if self._stop.is_set():
                 return False
+            if self._player_recovery.page_reload_due():
+                # The player's own reload button never became usable (#116).
+                self._player_recovery.begin_page_reload()
+                if self._reload_page(client, reason="player 2000 unresolved"):
+                    self._start_f5_verification(reset_budget=True)
+                    return True
+                return False
             player_recovery_active = self._player_recovery.active
         if self._check_playback_health(client):
             return True

@@ -1,7 +1,9 @@
 """Bounded, per-page recovery of an explicitly visible Twitch player #2000.
 
-No page reload or play command is used. A retry is one guarded click of the
-player's own reload button; only consecutive media-time advances prove recovery.
+No play command is used. A retry is one guarded click of the player's own
+reload button; only consecutive media-time advances prove recovery. When the
+button route stays unusable, the owning worker is asked for a bounded number
+of full-page reloads (#116).
 """
 
 from __future__ import annotations
@@ -23,6 +25,12 @@ VERIFY_TIMEOUT_S = 12.0
 SAMPLE_INTERVAL_S = 1.0
 REQUIRED_ADVANCES = 2  # Three observations, separated by at least one second.
 IDLE_POLL_S = 30.0
+# 2026-12-01: six #2000 errors in 36 hours never showed a usable reload button,
+# and the recovery state blocked every other repair until the allocator's
+# 20-minute stall restart. Two minutes covers the whole button route
+# (5+12+15+12+30+12 s); the limit keeps a broken page from reloading forever.
+PAGE_RELOAD_AFTER_S = 120.0
+PAGE_RELOAD_LIMIT = 2
 
 # The same function probes and revalidates a click in one renderer task. Keeping
 # the exact node token avoids stale coordinates clicking a replacement control.
@@ -126,6 +134,8 @@ class PlayerRecovery:
         self.offline = offline
         self.active = False
         self.attempts = 0
+        self.page_reloads = 0
+        self._stuck_since: float | None = None
         self.retry_at: float | None = None
         self.verify_until: float | None = None
         self.next_check_at = 0.0
@@ -150,6 +160,7 @@ class PlayerRecovery:
         """Cancel this operation; a fresh probe must schedule any later retry."""
         self.retry_at = None
         self.verify_until = None
+        self._stuck_since = None
         self._reset_samples()
         if self.active:
             self._report("player_2000_unverified", action)
@@ -159,6 +170,7 @@ class PlayerRecovery:
         previous_notice = self.notice
         self.active = False
         self.attempts = 0
+        self._stuck_since = None
         self.retry_at = None
         self.verify_until = None
         self.next_check_at = 0.0
@@ -174,6 +186,28 @@ class PlayerRecovery:
                 previous_notice,
                 action,
             )
+
+    def page_reload_due(self) -> bool:
+        """True when the button route has been unusable for long enough."""
+        return (
+            self.active
+            and self._stuck_since is not None
+            and self.page_reloads < PAGE_RELOAD_LIMIT
+            and time.monotonic() - self._stuck_since >= PAGE_RELOAD_AFTER_S
+        )
+
+    def begin_page_reload(self) -> None:
+        """Spend one full-page reload; the caller reloads the page."""
+        self.page_reloads += 1
+        self._stuck_since = None
+        logger.info("Twitch player recovery url=%s code=2000 attempt=%d/%d "
+                    "action=page_reload %d/%d result=%s", self.url, self.attempts,
+                    len(RETRY_DELAYS_S), self.page_reloads, PAGE_RELOAD_LIMIT,
+                    self.notice or "unknown")
+
+    def _mark_stuck(self, now: float) -> None:
+        if self._stuck_since is None:
+            self._stuck_since = now
 
     def _progress(self, snap: dict[str, Any], now: float) -> bool:
         value = snap.get("currentTime")
@@ -225,6 +259,11 @@ class PlayerRecovery:
             if not error:
                 if snap.get("hasVideo") and snap.get("readyState", 0) >= 3:
                     self._paused_before_error = bool(snap.get("paused"))
+                if self.page_reloads and self._progress(snap, now):
+                    # Only verified playback earns the page reloads back; a
+                    # player that flickers to ready does not.
+                    self.page_reloads = 0
+                    self._reset_samples()
                 return
             self.active = True
             self._report("player_2000_retrying", "detected")
@@ -232,6 +271,8 @@ class PlayerRecovery:
             self._report("", "media_time_advanced")
             self.active = False
             self.attempts = 0
+            self.page_reloads = 0
+            self._stuck_since = None
             self.retry_at = self.verify_until = None
             self._paused_before_error = False
             self._reset_samples()
@@ -239,6 +280,7 @@ class PlayerRecovery:
         if paused or self._paused_before_error:
             # Never resume a user's paused video. Observe only until they play.
             self.retry_at = self.verify_until = None
+            self._stuck_since = None
             self._report("player_2000_unverified", "paused_no_action")
             return
         if not error:
@@ -253,14 +295,18 @@ class PlayerRecovery:
             self.verify_until = None
             self._report("player_2000_unverified", "verification_timeout")
         if self.attempts >= len(RETRY_DELAYS_S):
+            self._mark_stuck(now)
             self._report("player_2000_exhausted", "stop_retries")
             return
         if not error:
+            self._mark_stuck(now)
             return
         if not snap.get("retryToken"):
             self.retry_at = None
+            self._mark_stuck(now)
             self._report("player_2000_unverified", "reload_button_unavailable")
             return
+        self._stuck_since = None
         if self.retry_at is None:
             self.retry_at = now + RETRY_DELAYS_S[self.attempts]
             self._report("player_2000_retrying", "cooldown")
