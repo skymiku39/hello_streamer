@@ -1,6 +1,6 @@
 # PROGRESS
 
-最後更新：2026-11-17
+最後更新：2026-12-01
 
 待辦一律放 GitHub issues（標題前綴 `[P1]`–`[P3]`，待觀察者加 `needs-observation` label）。一個 issue 對一個分支對一個 PR，PR 內文寫 `Closes #n`。本檔只留決策、現行規則與部署紀錄。
 
@@ -62,8 +62,15 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
 | 11/17 09:23 | #56 啟動補刷不算第二次離線確認（PR #88） | `7fac212` | `..._20261117_pre-startup-refresh`（含 config.json） |
 | 11/17 10:46 | #91 點數位置上限的獨立開關（PR #92），部署版開啟 | `95ca461` | `..._20261117_pre-points-switch`（含 config.json） |
 | 11/17 14:42 | 11/17 第二輪稽核：PR #93–#112（#49、#58、#66 與 16 個修正） | `54eda65` | `..._20261117_pre-audit-fixes`（含 config.json） |
+| 12/01 21:07 | v1.3.3（程式與 `54eda65` 相同，只有版本號） | `c32e14a` | `..._20261201_pre-v1.3.3`（含 config.json） |
 
-目前部署內容等同 `main` 的 `54eda65`（v1.3.2 + 之後所有修正，版本號仍是 1.3.2）：exe 與 `_internal` 共 1060 個檔案與 `dist` 雜湊一致；`_internal\VCRUNTIME140_1.dll` 是舊版殘留（`VCRUNTIME140.dll` 被鎖住導致舊 `_internal` 沒刪乾淨），新版不使用。
+目前部署內容等同 v1.3.3 tag（`c32e14a`）：exe 與 `_internal` 共 1060 個檔案與 `dist` 雜湊一致；`_internal\VCRUNTIME140_1.dll` 是舊版殘留（`VCRUNTIME140.dll` 被鎖住導致舊 `_internal` 沒刪乾淨），新版不使用。12/01 確認鎖住 `VCRUNTIME140.dll` 的是程式開的專用 profile Chrome（停掉 HelloStreamer 後它還活著並載入了這個 DLL），所以每次部署都刪不掉；雜湊相同，不影響。
+
+12/01 21:07 部署 v1.3.3 後：`runtime-session.json` 的 version 為 1.3.3；啟動時 attach 了 5 個復原視窗，之後受管視窗剩 2 個；gracya_leejia、hanasakich 兩台先遇到 `profile_nondebug`，帶埠重開後 12 秒探索逾時，21:08:22 出現 `Twitch browser has no debugging endpoint; restarting playback windows`，關窗重開後 2.5 秒內兩台 attach、播放就緒，瀏覽器主程序帶 `--remote-debugging-port=62002`。這是 #21「瀏覽器還活著、需要關窗重開」那條路徑第一次實際發生，不需手動處理。`Skipped duplicate pending action` 0 行。
+
+11/24 14:28 程式重啟過一次（pid 2520 → 16196，父程序不同），exe 沒有更換，原因未查明：當天的 log 已輪替掉，`native-crash.log` 只有歷次啟動紀錄、沒有崩潰堆疊。之後連續執行到 12/01 21:07 部署。
+
+12/01 檢查（log 涵蓋 11/30 03:30–12/01 15:14）：ERROR 0 行、輪詢沒有超過 2 分鐘的空窗、270 次寶箱全部伺服器確認、`IntegrityCheckFailed` 0 次、`ytInitialData` 0 次、停滯重啟 4 次都重新 attach。
 
 11/17 14:42 部署後：hayabi_zr、jipandan 兩台 attach，另外 2 個復原視窗依上限關閉；一次 `profile_nondebug` 在 4 秒內自行恢復。前 2 分鐘 `Skipped duplicate pending action` 0 行（之前每次重啟約 170 行，PR #96），`went_live_suppressed` 每台只記 1 行（PR #97）。v1.3.2 已於 11/16 發行（tag 在 `771ab8e`）；v1.3.3 於 11/19 合併 PR #87 後打 tag（`c32e14a`）並發行（Windows、Linux x64、Linux arm64 三個建置檔）。
 
