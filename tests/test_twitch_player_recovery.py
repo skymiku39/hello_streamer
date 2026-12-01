@@ -156,6 +156,25 @@ def test_missing_reload_button_asks_for_bounded_page_reloads(rig, caplog):
     assert f"action=page_reload {recovery.PAGE_RELOAD_LIMIT}/{recovery.PAGE_RELOAD_LIMIT}" in caplog.text
 
 
+def test_missing_reload_button_logs_what_the_player_showed_once(rig, caplog):
+    diagnostics = {"usable": 0, "labelled": 1, "controls": 3,
+                   "labels": ["Reload Player", "Mute", "Settings"],
+                   "text": "Error #2000"}
+    with caplog.at_level("INFO"):
+        for at in (0, 30, 60):
+            rig.step(at, {**NO_BUTTON, "diagnostics": diagnostics})
+    lines = [r.getMessage() for r in caplog.records if "reload button unavailable" in r.getMessage()]
+    assert len(lines) == 1
+    assert "usable=0 labelled=1 controls=3" in lines[0]
+    assert "Reload Player" in lines[0] and "Error #2000" in lines[0]
+
+    # A new episode after a page reload is diagnosed again.
+    rig.controller.page_reloaded()
+    with caplog.at_level("INFO"):
+        rig.step(90)
+    assert sum("reload button unavailable" in r.getMessage() for r in caplog.records) == 2
+
+
 def test_exhausted_button_retries_ask_for_a_page_reload(rig):
     for at in (0, 5, 17, 32, 44, 74, 86):
         rig.step(at)

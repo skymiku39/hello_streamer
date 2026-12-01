@@ -72,7 +72,7 @@ _PLAYER_FUNCTION_JS = r"""
   const result = {url: location.href, playerPresent: !!player, errorCode: null,
     offline: false, gatePresent: false, hasVideo: false, readyState: 0,
     paused: true, ended: false, mediaError: false, currentTime: null,
-    videoId: null, retryToken: null, clicked: false};
+    videoId: null, retryToken: null, clicked: false, diagnostics: null};
   if (!player) return result;
   const text = visibleText(player);
   const error = text.match(/(?:#\s*|error\s*(?:code\s*)?[:：]?\s*|錯誤代碼\s*[:：]?\s*|错误代码\s*[:：]?\s*)(\d{4})(?!\d)/i);
@@ -103,15 +103,24 @@ _PLAYER_FUNCTION_JS = r"""
   }
   const playablePause = result.hasVideo && result.readyState >= 3 && result.paused && !result.mediaError;
   if (result.errorCode !== '2000' || result.offline || result.gatePresent || playablePause) return result;
-  const buttons = [...player.querySelectorAll('button, [role="button"]')].filter(el => {
-    if (!visible(el) || el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') return false;
-    const label = visibleText(el) + ' ' + (el.getAttribute('aria-label') || '');
-    if (!/(?:reload\s+(?:the\s+)?player|重新載入播放器|重新加载播放器|重新載入|重新加载)/i.test(label)) return false;
+  const labelOf = (el) => (visibleText(el) + ' ' + (el.getAttribute('aria-label') || ''))
+    .replace(/\s+/g, ' ').trim();
+  const controls = [...player.querySelectorAll('button, [role="button"]')].filter(visible);
+  const labelled = controls.filter(el =>
+    /(?:reload\s+(?:the\s+)?player|重新載入播放器|重新加载播放器|重新載入|重新加载)/i.test(labelOf(el)));
+  const buttons = labelled.filter(el => {
+    if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') return false;
     const r = el.getBoundingClientRect();
     const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return getComputedStyle(el).pointerEvents !== 'none' && (top === el || el.contains(top));
   });
-  if (buttons.length !== 1) return result;
+  if (buttons.length !== 1) {
+    // Why no button was eligible; logged once per recovery episode (#118).
+    result.diagnostics = {text: text.slice(0, 200), controls: controls.length,
+      labels: controls.slice(0, 8).map(el => labelOf(el).slice(0, 40)),
+      labelled: labelled.length, usable: buttons.length};
+    return result;
+  }
   const button = buttons[0];
   result.retryToken = id(button);
   if (clickToken && result.retryToken === clickToken && location.href === expectedUrl) {
@@ -142,6 +151,7 @@ class PlayerRecovery:
         self._last_sample: tuple[str, float, float] | None = None
         self._advances = 0
         self._paused_before_error = False
+        self._button_diagnosed = False
         self.notice = ""
 
     def _report(self, reason: str, action: str) -> None:
@@ -175,6 +185,7 @@ class PlayerRecovery:
         self.verify_until = None
         self.next_check_at = 0.0
         self._paused_before_error = False
+        self._button_diagnosed = False
         self._reset_samples()
         self.notice = ""
         publish_page_assist_status(self.url, "")
@@ -204,6 +215,19 @@ class PlayerRecovery:
                     "action=page_reload %d/%d result=%s", self.url, self.attempts,
                     len(RETRY_DELAYS_S), self.page_reloads, PAGE_RELOAD_LIMIT,
                     self.notice or "unknown")
+
+    def _log_button_diagnostics(self, diagnostics: Any) -> None:
+        """Record once per episode what the player showed instead of a button."""
+        if self._button_diagnosed or not isinstance(diagnostics, dict):
+            return
+        self._button_diagnosed = True
+        logger.info(
+            "Twitch player recovery url=%s code=2000 reload button unavailable: "
+            "usable=%s labelled=%s controls=%s labels=%r text=%r",
+            self.url, diagnostics.get("usable"), diagnostics.get("labelled"),
+            diagnostics.get("controls"), diagnostics.get("labels"),
+            diagnostics.get("text"),
+        )
 
     def _mark_stuck(self, now: float) -> None:
         if self._stuck_since is None:
@@ -275,6 +299,7 @@ class PlayerRecovery:
             self._stuck_since = None
             self.retry_at = self.verify_until = None
             self._paused_before_error = False
+            self._button_diagnosed = False
             self._reset_samples()
             return
         if paused or self._paused_before_error:
@@ -305,6 +330,7 @@ class PlayerRecovery:
             self.retry_at = None
             self._mark_stuck(now)
             self._report("player_2000_unverified", "reload_button_unavailable")
+            self._log_button_diagnostics(snap.get("diagnostics"))
             return
         self._stuck_since = None
         if self.retry_at is None:

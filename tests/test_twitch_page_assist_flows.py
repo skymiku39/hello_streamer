@@ -888,6 +888,24 @@ def test_player_2000_unavailable_reload_control_is_not_eligible(dom_browser, att
     assert snap["retryToken"] is None
 
 
+@pytest.mark.parametrize(("attrs", "labelled"), [
+    ('disabled', 1), ('style="pointer-events:none"', 1), ('style="display:none"', 0),
+])
+def test_player_2000_reports_why_no_reload_control_was_eligible(dom_browser, attrs, labelled):
+    set_dom(dom_browser, error_dom(button_attrs=attrs))
+    diagnostics = dom_browser.evaluate(recovery.PLAYER_SNAPSHOT_JS)["diagnostics"]
+    assert diagnostics["usable"] == 0
+    assert diagnostics["labelled"] == labelled
+    assert diagnostics["controls"] == len(diagnostics["labels"]) == labelled
+    assert "2000" in diagnostics["text"]
+
+
+def test_player_2000_with_a_usable_control_has_no_diagnostics(dom_browser):
+    set_dom(dom_browser, error_dom())
+    snap = dom_browser.evaluate(recovery.PLAYER_SNAPSHOT_JS)
+    assert snap["retryToken"] and snap["diagnostics"] is None
+
+
 @pytest.mark.parametrize("mutation", [
     "document.querySelector('#reload').remove()",
     "document.querySelector('#reload').outerHTML='<button>Reload Player</button>'",
