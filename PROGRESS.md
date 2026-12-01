@@ -1,6 +1,6 @@
 # PROGRESS
 
-最後更新：2026-11-17
+最後更新：2026-12-02
 
 待辦一律放 GitHub issues（標題前綴 `[P1]`–`[P3]`，待觀察者加 `needs-observation` label）。一個 issue 對一個分支對一個 PR，PR 內文寫 `Closes #n`。本檔只留決策、現行規則與部署紀錄。
 
@@ -15,7 +15,7 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
 - 測試只收 `tests/`（pyproject 的 testpaths）：release／artifacts 內可能有舊版套件副本。
 - 登入觀看位置維持 2 個（`viewer_engagement.points_slot_count`，預設 2，限 1–4，無 UI）：2026-11-14 實測 3 個位置時第 3 台 30 分鐘 0 點，此帳號 Twitch 只認列同時 2 台，多開還會觸發停滯重啟打斷正常的兩台。不做 UI（#30 關閉）：只有 2 有效，加 UI 等於提供無效選項。
 - 2026-11-16 改用 GitHub issues 管理待辦（使用者同意）：PROGRESS.md 的待辦清單混雜過時內容、編號混亂。
-- 2026-11-17 GitHub Actions 額度用完：之後的 PR 改在本機驗證（`ruff`、`compileall`、完整測試跑 Python 3.14 與 3.11），Linux 無法驗證，PR 留言註明。本機預設是 3.14、CI 是 3.11，新測試要用 3.11 再跑一次（11/17 已遇到兩次只在 3.11 失敗）。
+- 2026-11-17 GitHub Actions 額度用完：之後的 PR 改在本機驗證（`ruff`、`compileall`、完整測試跑 Python 3.14 與 3.11），Linux 無法驗證，PR 留言註明。本機預設是 3.14、CI 是 3.11，新測試要用 3.11 再跑一次（11/17 已遇到兩次只在 3.11 失敗）。 11/18 起 Actions 已恢復（CI 與 PR 檢查都正常跑完）。11/19 發現 CI 與 Build and Release 兩個 workflow 被手動停用（推 tag 不會觸發建置），經使用者同意重新啟用，以 workflow_dispatch 補跑 v1.3.3 發行。
 - 2026-11-17 待決 issue 的決定（使用者同意 Claude 的建議）：
   - #62 有頻道狀態不明時整個分配暫停：維持保守設計。23 小時的 log 沒有任何一次 Twitch 查詢不可用；改成排除該頻道，可能讓排序較低者佔位。真的遇到再處理。
   - #66 同一輪多台開播：後面的頻道照常通知與開窗，只拿掉停止／結束效果。原因：原本連通知都略過，與 README 不符，漏通知比多開窗糟。
@@ -62,18 +62,26 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
 | 11/17 09:23 | #56 啟動補刷不算第二次離線確認（PR #88） | `7fac212` | `..._20261117_pre-startup-refresh`（含 config.json） |
 | 11/17 10:46 | #91 點數位置上限的獨立開關（PR #92），部署版開啟 | `95ca461` | `..._20261117_pre-points-switch`（含 config.json） |
 | 11/17 14:42 | 11/17 第二輪稽核：PR #93–#112（#49、#58、#66 與 16 個修正） | `54eda65` | `..._20261117_pre-audit-fixes`（含 config.json） |
+| 12/01 21:07 | v1.3.3（程式與 `54eda65` 相同，只有版本號） | `c32e14a` | `..._20261201_pre-v1.3.3`（含 config.json） |
+| 12/02 02:42 | #116–#119：#2000 整頁重載後備、停滯重啟保留其他台計時、恢復期間的診斷 log（PR #120–#123） | `bfb59a5` | `..._20261202_pre-player-2000-fixes`（含 config.json） |
 
-目前部署內容等同 `main` 的 `54eda65`（v1.3.2 + 之後所有修正，版本號仍是 1.3.2）：exe 與 `_internal` 共 1060 個檔案與 `dist` 雜湊一致；`_internal\VCRUNTIME140_1.dll` 是舊版殘留（`VCRUNTIME140.dll` 被鎖住導致舊 `_internal` 沒刪乾淨），新版不使用。
+目前部署內容等同 `main` 的 `bfb59a5`（v1.3.3 + #116–#119，版本號仍是 1.3.3）：exe 與 `_internal` 共 1060 個檔案與 `dist` 雜湊一致；`_internal\VCRUNTIME140_1.dll` 是舊版殘留（`VCRUNTIME140.dll` 被鎖住導致舊 `_internal` 沒刪乾淨），新版不使用。12/01 確認鎖住 `VCRUNTIME140.dll` 的是程式開的專用 profile Chrome（停掉 HelloStreamer 後它還活著並載入了這個 DLL），所以每次部署都刪不掉；雜湊相同，不影響。
 
-11/17 14:42 部署後：hayabi_zr、jipandan 兩台 attach，另外 2 個復原視窗依上限關閉；一次 `profile_nondebug` 在 4 秒內自行恢復。前 2 分鐘 `Skipped duplicate pending action` 0 行（之前每次重啟約 170 行，PR #96），`went_live_suppressed` 每台只記 1 行（PR #97）。v1.3.2 已於 11/16 發行（tag 在 `771ab8e`）；v1.3.3 尚未發行。
+12/01 21:07 部署 v1.3.3 後：`runtime-session.json` 的 version 為 1.3.3；啟動時 attach 了 5 個復原視窗，之後受管視窗剩 2 個；gracya_leejia、hanasakich 兩台先遇到 `profile_nondebug`，帶埠重開後 12 秒探索逾時，21:08:22 出現 `Twitch browser has no debugging endpoint; restarting playback windows`，關窗重開後 2.5 秒內兩台 attach、播放就緒，瀏覽器主程序帶 `--remote-debugging-port=62002`。這是 #21「瀏覽器還活著、需要關窗重開」那條路徑第一次實際發生，不需手動處理。`Skipped duplicate pending action` 0 行。
 
-11/17 03:24 部署後：兩台 7 秒內 attach；觀察紀錄第一次寫入就把 56 MB 的舊檔輪替成 `.ndjson.1`（#44）。PR #39 部署後到 03:24 約 70 分鐘，log 沒有任何 `ytInitialData missing`（之前每小時 8–16 次），#28 待 24 小時後確認關閉。09:23 重啟時啟動補刷正常完成，沒有誤判下播；3 個復原視窗都在 8 秒內 attach。
+11/24 14:28 程式重啟過一次（pid 2520 → 16196，父程序不同），exe 沒有更換，原因未查明：當天的 log 已輪替掉，`native-crash.log` 只有歷次啟動紀錄、沒有崩潰堆疊。之後連續執行到 12/01 21:07 部署。
+
+12/01 檢查（log 涵蓋 11/30 03:30–12/01 15:14）：ERROR 0 行、輪詢沒有超過 2 分鐘的空窗、270 次寶箱全部伺服器確認、`IntegrityCheckFailed` 0 次、`ytInitialData` 0 次、停滯重啟 4 次都重新 attach。
+
+11/17 14:42 部署後：hayabi_zr、jipandan 兩台 attach，另外 2 個復原視窗依上限關閉；一次 `profile_nondebug` 在 4 秒內自行恢復。前 2 分鐘 `Skipped duplicate pending action` 0 行（之前每次重啟約 170 行，PR #96），`went_live_suppressed` 每台只記 1 行（PR #97）。v1.3.2 已於 11/16 發行（tag 在 `771ab8e`）；v1.3.3 於 11/19 合併 PR #87 後打 tag（`c32e14a`）並發行（Windows、Linux x64、Linux arm64 三個建置檔）。
+
+11/17 03:24 部署後：兩台 7 秒內 attach；觀察紀錄第一次寫入就把 56 MB 的舊檔輪替成 `.ndjson.1`（#44）。PR #39 部署後到 03:24 約 70 分鐘，log 沒有任何 `ytInitialData missing`（之前每小時 8–16 次），#28 待 24 小時後確認關閉（11/19 確認：11/17 22:22 到 11/19 10:50 的 log 出現 0 次，已關閉）。09:23 重啟時啟動補刷正常完成，沒有誤判下播；3 個復原視窗都在 8 秒內 attach。
 
 部署版 `config.json` 的 `viewer_engagement.points_priority_channels` 在 11/16 晚間由使用者清空（11/17 確認），當時點數位置分配因此停用，開播頻道各開一個視窗（11/17 08:33 起同時 3 個），第 3 台 80 分鐘沒有點數。#91 把上限改成獨立開關（`points_allocation_enabled`），清單空白時依主清單排序；舊設定沒有這個 key 時依清單是否為空推導。10:46 部署後開啟：啟動時復原的 5 個視窗關到 2 個，之後約每 10 分鐘換一次台（10:56–11:16 共 5 次）。
 
 11/17 00:37 程式重啟過一次，exe 沒有更換，log 只有「前一個 session 沒有結束紀錄」，原因未查明（可能是使用者手動重啟，未確認）。
 
-#21 的經過：11/16 14:36 部署時，舊瀏覽器在重啟期間仍開著，新瀏覽器（14:36:43）沒帶 `--remote-debugging-port`，兩個視窗都是 `profile_nondebug`，要手動結束專用 profile 的 Chrome 才恢復。修正部署後 17:48 重啟又遇到同樣情況：啟動自動帶埠 64163／64164，兩台 1.5 秒內 attach，不需手動處理；瀏覽器主程序帶 `--remote-debugging-port=64163`。尚未實際觀察到「瀏覽器還活著、需要關窗重開」那條路徑（log 會出現 `Twitch browser has no debugging endpoint; restarting playback windows`）。
+#21 的經過：11/16 14:36 部署時，舊瀏覽器在重啟期間仍開著，新瀏覽器（14:36:43）沒帶 `--remote-debugging-port`，兩個視窗都是 `profile_nondebug`，要手動結束專用 profile 的 Chrome 才恢復。修正部署後 17:48 重啟又遇到同樣情況：啟動自動帶埠 64163／64164，兩台 1.5 秒內 attach，不需手動處理；瀏覽器主程序帶 `--remote-debugging-port=64163`。尚未實際觀察到「瀏覽器還活著、需要關窗重開」那條路徑（log 會出現 `Twitch browser has no debugging endpoint; restarting playback windows`）。 11/17 14:42 部署後到 11/19 10:50 仍未出現；11/18 19:56 yuuminkling 點數停滯重開走的是第一條路徑（2 秒內 attach，之後點數與寶箱正常）。
 
 ## 部署步驟（2026-11-10 整理）
 1. `uv run python build.py` → `dist\HelloStreamer\`（HelloStreamer.exe + `_internal`）。11/17 起會自動移除 bundle 內的 `__pycache__`（#43），在跑過測試的工作目錄打包也和乾淨 checkout 一致。
@@ -84,7 +92,7 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
 6. 重啟時出現 `reason=profile_nondebug` 屬正常，程式會自動帶埠重開（#21）。若之後數分鐘仍沒有 `attached via CDP`，才手動結束 `--user-data-dir=D:\Tools\HelloStreamer\browser_profile` 的所有 chrome.exe，等分配重開，確認主程序帶 `--remote-debugging-port` 且 page assist 有 `attached via CDP`。
 
 ## 本機運行環境
-- 實際運行：`D:\Tools\HelloStreamer\HelloStreamer.exe`；資料與 log 在同資料夾（`logs/`、`config.json`、`browser_profile/`）。repo 內 `logs/` 是 10/14 的舊 log。
+- 實際運行：`D:\Tools\HelloStreamer\HelloStreamer.exe`；資料與 log 在同資料夾（`logs/`、`config.json`、`browser_profile/`）。repo 內已沒有 `logs/`（12/01 清掉 10/14 的舊 log）。
 - 設定：`monitor_mode=trigger`、`claim_channel_points=true`，2 個點數位置。
 
 ## 已結調查（紀錄）
@@ -94,8 +102,19 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
 - 2026-11-17 runrunluna 斷連續觀看（VOD 2930986222，08:34–09:38）：程式全程開窗、page assist 正常，但整場 0 點數、0 寶箱，09:05 的 30 分鐘無點數 F5 也沒用；同時段 neipuduck、sumitaninasi 各 17 次點數上升。原因：優先清單在 11/16 晚間被清空，舊版以「清單非空」當分配開關，分配整個停用（08:00–10:46 沒有任何分配動作，7 次開窗全是 `open_keep`），同時開 3 台而第 3 台不被認列。不是負載問題。同期 hayabi_zr 10:18–10:46 也是 0 點數（部署後才拿到位置）。#91 部署（10:46）後 11 個開播頻道都有點數與寶箱。
   - 補救：Twitch 首頁「保住您的連續紀錄」會帶到漏掉那場的 VOD，11/18 01:15 在使用者的 Chrome 播放約 6 分鐘（VOD 第 407 秒）後提示消失、重新載入也沒再出現；連續天數未直接確認。Twitch 沒寫需要看多久，6 分鐘只是這次的觀察。
 
+- 2026-12-01 下午 hayabi_zr 37 分鐘、neipuduck 20 分鐘沒點數（14:36–15:16），已修正（#116–#119）：
+  - 直接原因：播放器出現 #2000 且找不到重載按鈕時，`PlayerRecovery.active` 會一直是 True（`twitch_player_recovery.py` 的 `reload_button_unavailable` 分支不排重試、不扣額度，只有影片時間前進或整頁 reload 才解除），而 `active` 期間 page assist 的排程刷新、領寶箱、停格 F5、無點數 F5、periodic page check 全部停用，只能等分配的 20 分鐘停滯重啟。log 涵蓋的 36 小時內 6 次 #2000（kspksp、karlylinnea、neipuduck×2、hayabi_zr×2）全是 `attempt=0/3`，沒有一次按到按鈕，都靠停滯重啟才恢復。為什麼找不到按鈕查不到（log 沒有當時的 DOM）。
+  - 拖到 37 分鐘的原因：`claim_registry.consume_stall_restart` 重啟時把所有佔位者的停滯計時歸零，hayabi_zr 本來 14:59:20 該觸發，被 14:56:31 neipuduck 的重啟延到 15:16:31。
+  - 同時段輪詢變慢（最長 99 秒）：12/01 下午的型態是執行緒卡在 `poll_cycle.py` 兩個相鄰的 log 呼叫之間，不是平台查詢慢；11/30 那 190 次則全是 tier-1 查詢慢。系統層級原因查不到（同時段 Windows 有 Resource Exhaustion Detector 啟動 14:36–15:04；D 槽是機械硬碟），屬推論。#2000 有 2 次發生時輪詢並不慢，兩者不是必然相關。
+  - 修正（12/02 合併並於 02:42 部署；四個合在一起本機完整測試 3.14 與 3.11 都是 1710 passed）：
+    - #116（PR #121）：重載按鈕持續 2 分鐘不可用、錯誤消失卻沒進度或按鈕額度耗盡時，整頁重載並沿用 F5 驗證，每頁最多 2 次，只有通過驗證的播放進度補回次數；出錯前已暫停或確認離線不重載。決策：放寬 `docs/twitch-player-recovery.md` 原本的「不以整頁刷新代替」（使用者要求完成 #116，Claude 選的做法與數值）。原因：按鈕路線實測 6 次全失敗，而恢復狀態會擋住其他自救；2 分鐘涵蓋整條按鈕路線（5+12+15+12+30+12 秒），上限 2 次避免壞掉的頁面無限重載。
+    - #117（PR #120）：停滯重啟只把觸發的那台重新計時，其他佔位者保留已等的時間，重啟後 7 分鐘（`STALL_RESTART_GRACE_SECONDS`）內不再觸發。7 分鐘是 Claude 選的值：一次點數間隔約 5 分鐘加上重開與載入。
+    - #118（PR #122，疊在 #121 上）：找不到按鈕時每次恢復記一行播放器可見按鈕與文字。
+    - #119（PR #123，疊在 #122 上）：恢復期間每 30 秒記 periodic page check、狀態不變每 5 分鐘重記、播放器 60 秒未就緒記一行。
+    - 12/02 02:42 部署後：hanasakich、yuuminkling 兩台先遇到 `profile_nondebug`，1 秒後 attach、播放就緒，第一輪 `Poll complete` 正常。實際的 #2000 還沒有在新版上發生過，整頁重載後備只經過單元測試與模擬 DOM 驗證；下次發生時看 log 的 `action=page_reload`、`reload button unavailable` 與之後有沒有 `media_time_advanced` 或點數上升。
+
 ## 注意事項
-- 已知平台限制：`artifacts/functional-fixes-20261106/final-claim-test-summary.json` 記錄 `claim_platform_block: IntegrityCheckFailed`。
-- 根目錄有大量本機產物（logs、browser_profile、artifacts、build、dist、seen_videos.db*），不要當成程式碼讀。
+- 已知平台限制：11/06 的領取測試記錄過 `claim_platform_block: IntegrityCheckFailed`（原始檔在 `artifacts/`，12/01 已清掉）。
+- 根目錄仍有本機產物（build、dist、config.json、seen_videos.db*、debug-reorder.log），不要當成程式碼讀。12/01 經使用者同意清掉：repo 的 artifacts、release、work、backups、舊 logs、舊 browser_profile、build 與 dist 的舊建置；部署目錄裡 9/18 的原始碼副本、`.venv`、`backups`、`browser_profile_watch_only`、`debug-reorder.log`；`D:\skymiku` 下的 `hello_streamer-backups`、`hello_streamer_consolidation`、`hello_streamer_recovery`。`D:\Tools` 的 `HelloStreamer_backup_*` 沒有動。
 - 不保證 Twitch 認列觀看、點數或 Watch Streak（README／RELEASE_NOTES 已聲明）。
 - 主要文件：`README.md`、`RELEASE_NOTES.md`、`docs/`（cdp-startup、twitch-player-recovery、state-machines-and-settings、watch-streak-observation 等）。
