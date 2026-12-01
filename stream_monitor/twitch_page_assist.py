@@ -965,6 +965,7 @@ class _PageAssistWorker:
         self._playback_health = PlaybackHealth()
         self._playback_state = "verifying"
         self._player_recovery = PlayerRecovery(url, self._stop, self._confirmed_offline)
+        self._recovery_check_logged_at = float("-inf")
         self._thread = threading.Thread(
             target=self._run,
             name=f"twitch-page-assist-{_url_key(url)[-24:]}",
@@ -1834,6 +1835,13 @@ class _PageAssistWorker:
             self._player_recovery.step(client)
             if self._stop.is_set():
                 return False
+            if self._player_recovery.page_reload_due():
+                # The player's own reload button never became usable (#116).
+                self._player_recovery.begin_page_reload()
+                if self._reload_page(client, reason="player 2000 unresolved"):
+                    self._start_f5_verification(reset_budget=True)
+                    return True
+                return False
             player_recovery_active = self._player_recovery.active
         if self._check_playback_health(client):
             return True
@@ -1852,6 +1860,14 @@ class _PageAssistWorker:
                         self.url)
             return False
         if player_recovery_active:
+            now = time.monotonic()
+            if now - self._recovery_check_logged_at >= _PAGE_CHECK_INTERVAL_S:
+                # Recovery re-checks as often as every second; keep the
+                # normal cadence so a stuck page is visible in the log (#119).
+                self._recovery_check_logged_at = now
+                logger.info("Twitch page assist periodic page check for %s: "
+                            "playback=player_2000 recovery=%s", self.url,
+                            self._player_recovery.notice or "unknown")
             if self._f5_verification_active:
                 self._check_f5_verification(client)
             return False
@@ -2167,6 +2183,11 @@ class _PageAssistWorker:
                 ready_streak = 0
             if not self._sleep_until_page_action(_GATE_POLL_S):
                 return False
+        if not (self._stop.is_set() or self._confirmed_offline.is_set()) and client.connected:
+            logger.info(
+                "Twitch page assist player not ready after %.0fs for %s",
+                _GATE_TIMEOUT_S, self.url,
+            )
         return False
 
     def _probe_page_ready(self, client: CdpClient) -> dict[str, Any]:

@@ -129,6 +129,161 @@ def test_pause_before_error_is_preserved_until_user_resumes(rig):
     assert not rig.controller.active
 
 
+NO_BUTTON = {**ERROR, "retryToken": None}
+
+
+def test_missing_reload_button_asks_for_bounded_page_reloads(rig, caplog):
+    # 2026-12-01: every #2000 reported reload_button_unavailable at attempt 0/3
+    # and stayed that way until the allocator restarted the windows.
+    at = 0.
+    with caplog.at_level("INFO"):
+        for _ in range(recovery.PAGE_RELOAD_LIMIT):
+            rig.step(at, NO_BUTTON)
+            assert rig.controller.active
+            rig.step(at + recovery.PAGE_RELOAD_AFTER_S - 1)
+            assert not rig.controller.page_reload_due()
+            rig.step(at + recovery.PAGE_RELOAD_AFTER_S)
+            assert rig.controller.page_reload_due()
+            rig.controller.begin_page_reload()
+            rig.controller.page_reloaded(action="player_2000_unresolved")
+            assert not rig.controller.active
+            at += 1000
+        rig.step(at, NO_BUTTON)
+        rig.step(at + 10 * recovery.PAGE_RELOAD_AFTER_S)
+    assert rig.controller.active
+    assert not rig.controller.page_reload_due()
+    assert rig.clicks == []
+    assert f"action=page_reload {recovery.PAGE_RELOAD_LIMIT}/{recovery.PAGE_RELOAD_LIMIT}" in caplog.text
+
+
+def test_missing_reload_button_logs_what_the_player_showed_once(rig, caplog):
+    diagnostics = {"usable": 0, "labelled": 1, "controls": 3,
+                   "labels": ["Reload Player", "Mute", "Settings"],
+                   "text": "Error #2000"}
+    with caplog.at_level("INFO"):
+        for at in (0, 30, 60):
+            rig.step(at, {**NO_BUTTON, "diagnostics": diagnostics})
+    lines = [r.getMessage() for r in caplog.records if "reload button unavailable" in r.getMessage()]
+    assert len(lines) == 1
+    assert "usable=0 labelled=1 controls=3" in lines[0]
+    assert "Reload Player" in lines[0] and "Error #2000" in lines[0]
+
+    # A new episode after a page reload is diagnosed again.
+    rig.controller.page_reloaded()
+    with caplog.at_level("INFO"):
+        rig.step(90)
+    assert sum("reload button unavailable" in r.getMessage() for r in caplog.records) == 2
+
+
+def test_unchanged_result_is_logged_again_every_few_minutes(rig, caplog, monkeypatch):
+    monkeypatch.setattr(recovery, "PAGE_RELOAD_LIMIT", 0)
+    with caplog.at_level("INFO"):
+        at = 0.
+        while at <= 2 * recovery.REPORT_REPEAT_S:
+            rig.step(at, NO_BUTTON)
+            at += recovery.IDLE_POLL_S
+    lines = [r.getMessage() for r in caplog.records
+             if "action=reload_button_unavailable" in r.getMessage()]
+    assert len(lines) == 3
+    # The status is published on change only.
+    assert drain_page_assist_status().count((URL, "player_2000_unverified")) == 1
+
+
+def test_worker_logs_a_page_check_while_recovery_is_active(rig, monkeypatch, caplog):
+    worker = assist._PageAssistWorker(URL, 1234, ViewerEngagementSettings(
+        enabled=True, page_assist_enabled=True, auto_refresh=False, theater_mode=False))
+    worker._player_recovery = rig.controller
+    rig.snapshot = dict(NO_BUTTON)
+    monkeypatch.setattr(worker, "_probe_page_ready", lambda c: {})
+    monkeypatch.setattr(assist.time, "monotonic", lambda: rig.clock[0])
+    with caplog.at_level("INFO"):
+        for at in (0, 1, 2, 29, 30):
+            rig.clock[0] = at
+            worker._check_page(rig.client)
+    lines = [r.getMessage() for r in caplog.records if "periodic page check" in r.getMessage()]
+    assert lines == [
+        f"Twitch page assist periodic page check for {URL}: "
+        "playback=player_2000 recovery=player_2000_unverified"
+    ] * 2
+
+
+def test_player_ready_timeout_is_logged(monkeypatch, caplog):
+    worker = assist._PageAssistWorker(URL, 1234, ViewerEngagementSettings(
+        enabled=True, page_assist_enabled=True, theater_mode=True))
+    clock = [0.]
+    monkeypatch.setattr(assist.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(worker, "_probe_page_ready", lambda c: {})
+
+    def wait(seconds):
+        clock[0] += seconds
+        return True
+
+    monkeypatch.setattr(worker, "_sleep_until_page_action", wait)
+    with caplog.at_level("INFO"):
+        assert worker._wait_for_player_ready(Mock(connected=True)) is False
+    assert f"player not ready after 60s for {URL}" in caplog.text
+
+
+def test_exhausted_button_retries_ask_for_a_page_reload(rig):
+    for at in (0, 5, 17, 32, 44, 74, 86):
+        rig.step(at)
+    assert rig.controller.notice == "player_2000_exhausted"
+    assert not rig.controller.page_reload_due()
+    rig.step(86 + recovery.PAGE_RELOAD_AFTER_S)
+    assert rig.controller.page_reload_due()
+
+
+def test_usable_reload_button_cancels_the_page_reload_wait(rig):
+    rig.step(0, NO_BUTTON)
+    rig.step(recovery.PAGE_RELOAD_AFTER_S - 1, ERROR)
+    rig.step(recovery.PAGE_RELOAD_AFTER_S + 1)
+    assert not rig.controller.page_reload_due()
+
+
+def test_only_verified_playback_restores_page_reloads(rig):
+    rig.step(0, NO_BUTTON)
+    rig.step(recovery.PAGE_RELOAD_AFTER_S)
+    rig.controller.begin_page_reload()
+    rig.controller.page_reloaded()
+    # A player that flickers to ready between errors earns nothing back.
+    rig.step(200, {**PLAYING, "currentTime": 1})
+    rig.step(230, NO_BUTTON)
+    rig.step(260, {**PLAYING, "currentTime": 2})
+    assert rig.controller.page_reloads == 1
+    rig.controller.page_reloaded()
+    for at in (300, 330, 360):
+        rig.step(at, {**PLAYING, "currentTime": at})
+    assert rig.controller.page_reloads == 0
+
+
+def test_paused_before_error_never_asks_for_a_page_reload(rig):
+    rig.step(0, {**PLAYING, "paused": True})
+    rig.step(30, NO_BUTTON)
+    rig.step(30 + 10 * recovery.PAGE_RELOAD_AFTER_S)
+    assert rig.controller.active
+    assert not rig.controller.page_reload_due()
+
+
+def test_worker_reloads_the_page_when_the_button_never_appears(rig, monkeypatch):
+    worker = assist._PageAssistWorker(URL, 1234, ViewerEngagementSettings(
+        enabled=True, page_assist_enabled=True, auto_refresh=False, theater_mode=False))
+    worker._player_recovery = rig.controller
+    rig.snapshot = dict(NO_BUTTON)
+    monkeypatch.setattr(worker, "_probe_page_ready", lambda c: {})
+    monkeypatch.setattr(worker, "_sleep", lambda seconds: True)
+    monkeypatch.setattr(assist.time, "monotonic", lambda: rig.clock[0])
+    assert worker._check_page(rig.client) is False
+    rig.clock[0] = recovery.PAGE_RELOAD_AFTER_S - 1
+    assert worker._check_page(rig.client) is False
+    rig.client.reload.assert_not_called()
+    rig.clock[0] = recovery.PAGE_RELOAD_AFTER_S
+    assert worker._check_page(rig.client) is True
+    rig.client.reload.assert_called_once()
+    assert not rig.controller.active
+    assert rig.controller.page_reloads == 1
+    assert worker._f5_verification_active
+
+
 @pytest.mark.parametrize("cancel", ["stop", "offline", "disconnected", "missing_button", "changed_url"])
 def test_cancel_or_revalidate_before_pending_retry(rig, cancel):
     rig.step(0)
