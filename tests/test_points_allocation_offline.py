@@ -941,10 +941,53 @@ def test_reporting_a_stall_does_not_spend_a_restart() -> None:
 
     claim_registry.consume_stall_restart({"hayabi_zr"})
 
-    # The restart reset every holder's wait, not only the consumed one.
-    later = (claim_registry.STALL_RESTART_LIMIT + 2) * step + step - 1
-    assert claim_registry.track_slot_holders(["hayabi_zr", "kspksp"], now=later) == set()
+    # The restart reopened every window: the other holder gets a grace period,
+    # not a whole new wait (#117).
+    restarted = (claim_registry.STALL_RESTART_LIMIT + 2) * step
+    grace = claim_registry.STALL_RESTART_GRACE_SECONDS
+    assert claim_registry.track_slot_holders(
+        ["hayabi_zr", "kspksp"], now=restarted + grace - 1
+    ) == set()
+    assert claim_registry.track_slot_holders(
+        ["hayabi_zr", "kspksp"], now=restarted + grace
+    ) == {"kspksp"}
     assert claim_registry._STALL_RESTARTS == {"hayabi_zr": 1}
+
+
+def test_stall_restart_keeps_the_other_holders_wait() -> None:
+    # 2026-12-01: hayabi_zr last earned at 14:39:20; neipuduck's restart at
+    # 14:56:31 reset its wait, so its dead window was restarted at 15:16:31.
+    step = claim_registry.STALLED_SLOT_SECONDS
+    grace = claim_registry.STALL_RESTART_GRACE_SECONDS
+    claim_registry.track_slot_holders(["neipuduck"], now=0.0)
+    claim_registry.track_slot_holders(["neipuduck", "hayabi_zr"], now=170.0)
+    assert claim_registry.track_slot_holders(
+        ["neipuduck", "hayabi_zr"], now=step
+    ) == {"neipuduck"}
+    claim_registry.consume_stall_restart({"neipuduck"})
+
+    # Its own deadline (170 + step) falls inside the grace period.
+    assert claim_registry.track_slot_holders(
+        ["neipuduck", "hayabi_zr"], now=step + grace - 1
+    ) == set()
+    assert claim_registry.track_slot_holders(
+        ["neipuduck", "hayabi_zr"], now=step + grace
+    ) == {"hayabi_zr"}
+
+
+def test_stall_restart_does_not_shorten_a_fresh_holders_wait() -> None:
+    step = claim_registry.STALLED_SLOT_SECONDS
+    claim_registry.track_slot_holders(["neipuduck"], now=0.0)
+    claim_registry.track_slot_holders(["neipuduck", "hayabi_zr"], now=step - 60)
+    claim_registry.track_slot_holders(["neipuduck", "hayabi_zr"], now=step)
+    claim_registry.consume_stall_restart({"neipuduck"})
+
+    assert claim_registry.track_slot_holders(
+        ["neipuduck", "hayabi_zr"], now=2 * step - 61
+    ) == set()
+    assert claim_registry.track_slot_holders(
+        ["neipuduck", "hayabi_zr"], now=2 * step - 60
+    ) == {"hayabi_zr"}
 
 
 def _toggle_probe(rows: list[Any], *, allocation: bool | None) -> Any:
