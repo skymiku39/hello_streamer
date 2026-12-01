@@ -31,6 +31,8 @@ IDLE_POLL_S = 30.0
 # (5+12+15+12+30+12 s); the limit keeps a broken page from reloading forever.
 PAGE_RELOAD_AFTER_S = 120.0
 PAGE_RELOAD_LIMIT = 2
+# An unchanged result is logged again this often, so a long wait stays visible.
+REPORT_REPEAT_S = 300.0
 
 # The same function probes and revalidates a click in one renderer task. Keeping
 # the exact node token avoids stale coordinates clicking a replacement control.
@@ -152,13 +154,19 @@ class PlayerRecovery:
         self._advances = 0
         self._paused_before_error = False
         self._button_diagnosed = False
+        self._reported_at: float | None = None
         self.notice = ""
 
     def _report(self, reason: str, action: str) -> None:
+        now = time.monotonic()
         if reason == self.notice:
-            return
-        self.notice = reason
-        publish_page_assist_status(self.url, reason)
+            if (not reason or self._reported_at is None
+                    or now - self._reported_at < REPORT_REPEAT_S):
+                return
+        else:
+            self.notice = reason
+            publish_page_assist_status(self.url, reason)
+        self._reported_at = now
         logger.info("Twitch player recovery url=%s code=2000 attempt=%d/%d action=%s result=%s",
                     self.url, self.attempts, len(RETRY_DELAYS_S), action, reason or "recovered")
 

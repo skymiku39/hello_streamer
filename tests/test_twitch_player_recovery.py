@@ -175,6 +175,55 @@ def test_missing_reload_button_logs_what_the_player_showed_once(rig, caplog):
     assert sum("reload button unavailable" in r.getMessage() for r in caplog.records) == 2
 
 
+def test_unchanged_result_is_logged_again_every_few_minutes(rig, caplog, monkeypatch):
+    monkeypatch.setattr(recovery, "PAGE_RELOAD_LIMIT", 0)
+    with caplog.at_level("INFO"):
+        at = 0.
+        while at <= 2 * recovery.REPORT_REPEAT_S:
+            rig.step(at, NO_BUTTON)
+            at += recovery.IDLE_POLL_S
+    lines = [r.getMessage() for r in caplog.records
+             if "action=reload_button_unavailable" in r.getMessage()]
+    assert len(lines) == 3
+    # The status is published on change only.
+    assert drain_page_assist_status().count((URL, "player_2000_unverified")) == 1
+
+
+def test_worker_logs_a_page_check_while_recovery_is_active(rig, monkeypatch, caplog):
+    worker = assist._PageAssistWorker(URL, 1234, ViewerEngagementSettings(
+        enabled=True, page_assist_enabled=True, auto_refresh=False, theater_mode=False))
+    worker._player_recovery = rig.controller
+    rig.snapshot = dict(NO_BUTTON)
+    monkeypatch.setattr(worker, "_probe_page_ready", lambda c: {})
+    monkeypatch.setattr(assist.time, "monotonic", lambda: rig.clock[0])
+    with caplog.at_level("INFO"):
+        for at in (0, 1, 2, 29, 30):
+            rig.clock[0] = at
+            worker._check_page(rig.client)
+    lines = [r.getMessage() for r in caplog.records if "periodic page check" in r.getMessage()]
+    assert lines == [
+        f"Twitch page assist periodic page check for {URL}: "
+        "playback=player_2000 recovery=player_2000_unverified"
+    ] * 2
+
+
+def test_player_ready_timeout_is_logged(monkeypatch, caplog):
+    worker = assist._PageAssistWorker(URL, 1234, ViewerEngagementSettings(
+        enabled=True, page_assist_enabled=True, theater_mode=True))
+    clock = [0.]
+    monkeypatch.setattr(assist.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(worker, "_probe_page_ready", lambda c: {})
+
+    def wait(seconds):
+        clock[0] += seconds
+        return True
+
+    monkeypatch.setattr(worker, "_sleep_until_page_action", wait)
+    with caplog.at_level("INFO"):
+        assert worker._wait_for_player_ready(Mock(connected=True)) is False
+    assert f"player not ready after 60s for {URL}" in caplog.text
+
+
 def test_exhausted_button_retries_ask_for_a_page_reload(rig):
     for at in (0, 5, 17, 32, 44, 74, 86):
         rig.step(at)
