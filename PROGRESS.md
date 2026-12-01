@@ -105,7 +105,12 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
   - 直接原因：播放器出現 #2000 且找不到重載按鈕時，`PlayerRecovery.active` 會一直是 True（`twitch_player_recovery.py` 的 `reload_button_unavailable` 分支不排重試、不扣額度，只有影片時間前進或整頁 reload 才解除），而 `active` 期間 page assist 的排程刷新、領寶箱、停格 F5、無點數 F5、periodic page check 全部停用，只能等分配的 20 分鐘停滯重啟。log 涵蓋的 36 小時內 6 次 #2000（kspksp、karlylinnea、neipuduck×2、hayabi_zr×2）全是 `attempt=0/3`，沒有一次按到按鈕，都靠停滯重啟才恢復。為什麼找不到按鈕查不到（log 沒有當時的 DOM）。
   - 拖到 37 分鐘的原因：`claim_registry.consume_stall_restart` 重啟時把所有佔位者的停滯計時歸零，hayabi_zr 本來 14:59:20 該觸發，被 14:56:31 neipuduck 的重啟延到 15:16:31。
   - 同時段輪詢變慢（最長 99 秒）：12/01 下午的型態是執行緒卡在 `poll_cycle.py` 兩個相鄰的 log 呼叫之間，不是平台查詢慢；11/30 那 190 次則全是 tier-1 查詢慢。系統層級原因查不到（同時段 Windows 有 Resource Exhaustion Detector 啟動 14:36–15:04；D 槽是機械硬碟），屬推論。#2000 有 2 次發生時輪詢並不慢，兩者不是必然相關。
-  - 修正已開 issue：#116 恢復狀態加時限後改走整頁 F5（與 `docs/twitch-player-recovery.md`「不以整頁刷新代替」衝突，動手前需決策）、#117 停滯重啟只歸零被重啟那台的計時、#118 找不到按鈕時記錄播放器可見文字與按鈕數量、#119 恢復期間補 periodic check 與逾時 log。
+  - 修正（12/02，PR 待合併、尚未部署；四個合在一起本機完整測試 3.14 與 3.11 都是 1710 passed）：
+    - #116（PR #121）：重載按鈕持續 2 分鐘不可用、錯誤消失卻沒進度或按鈕額度耗盡時，整頁重載並沿用 F5 驗證，每頁最多 2 次，只有通過驗證的播放進度補回次數；出錯前已暫停或確認離線不重載。決策：放寬 `docs/twitch-player-recovery.md` 原本的「不以整頁刷新代替」（使用者要求完成 #116，Claude 選的做法與數值）。原因：按鈕路線實測 6 次全失敗，而恢復狀態會擋住其他自救；2 分鐘涵蓋整條按鈕路線（5+12+15+12+30+12 秒），上限 2 次避免壞掉的頁面無限重載。
+    - #117（PR #120）：停滯重啟只把觸發的那台重新計時，其他佔位者保留已等的時間，重啟後 7 分鐘（`STALL_RESTART_GRACE_SECONDS`）內不再觸發。7 分鐘是 Claude 選的值：一次點數間隔約 5 分鐘加上重開與載入。
+    - #118（PR #122，疊在 #121 上）：找不到按鈕時每次恢復記一行播放器可見按鈕與文字。
+    - #119（PR #123，疊在 #122 上）：恢復期間每 30 秒記 periodic page check、狀態不變每 5 分鐘重記、播放器 60 秒未就緒記一行。
+    - 合併順序：#120 獨立；#121 → #122 → #123。合併後要重新打包部署才會生效。
 
 ## 注意事項
 - 已知平台限制：11/06 的領取測試記錄過 `claim_platform_block: IntegrityCheckFailed`（原始檔在 `artifacts/`，12/01 已清掉）。
