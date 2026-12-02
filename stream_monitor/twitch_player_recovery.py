@@ -110,17 +110,32 @@ _PLAYER_FUNCTION_JS = r"""
   const controls = [...player.querySelectorAll('button, [role="button"]')].filter(visible);
   const labelled = controls.filter(el =>
     /(?:reload\s+(?:the\s+)?player|重新載入播放器|重新加载播放器|重新載入|重新加载)/i.test(labelOf(el)));
-  const buttons = labelled.filter(el => {
-    if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') return false;
+  const describe = (el) => {
+    if (!el) return 'nothing';
+    const target = el.getAttribute('data-a-target');
+    const classes = typeof el.className === 'string' ? el.className.trim() : '';
+    return (el.tagName.toLowerCase() + (target ? '[' + target + ']' : '')
+      + (classes ? '.' + classes.split(/\s+/).slice(0, 2).join('.') : '')).slice(0, 80);
+  };
+  // Empty when the control can be clicked, otherwise why it cannot (#125).
+  const blockedBy = (el) => {
+    if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') return 'disabled';
+    if (getComputedStyle(el).pointerEvents === 'none') return 'pointer-events';
     const r = el.getBoundingClientRect();
-    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    return getComputedStyle(el).pointerEvents !== 'none' && (top === el || el.contains(top));
-  });
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const top = document.elementFromPoint(x, y);
+    if (top === el || el.contains(top)) return '';
+    return 'covered-by:' + describe(top) + '@' + Math.round(x) + ',' + Math.round(y)
+      + '/' + window.innerWidth + 'x' + window.innerHeight;
+  };
+  const blocked = labelled.map(blockedBy);
+  const buttons = labelled.filter((el, i) => !blocked[i]);
   if (buttons.length !== 1) {
     // Why no button was eligible; logged once per recovery episode (#118).
     result.diagnostics = {text: text.slice(0, 200), controls: controls.length,
       labels: controls.slice(0, 8).map(el => labelOf(el).slice(0, 40)),
-      labelled: labelled.length, usable: buttons.length};
+      labelled: labelled.length, usable: buttons.length,
+      blocked: blocked.filter(Boolean).slice(0, 3)};
     return result;
   }
   const button = buttons[0];
@@ -231,10 +246,10 @@ class PlayerRecovery:
         self._button_diagnosed = True
         logger.info(
             "Twitch player recovery url=%s code=2000 reload button unavailable: "
-            "usable=%s labelled=%s controls=%s labels=%r text=%r",
+            "usable=%s labelled=%s blocked=%r controls=%s labels=%r text=%r",
             self.url, diagnostics.get("usable"), diagnostics.get("labelled"),
-            diagnostics.get("controls"), diagnostics.get("labels"),
-            diagnostics.get("text"),
+            diagnostics.get("blocked"), diagnostics.get("controls"),
+            diagnostics.get("labels"), diagnostics.get("text"),
         )
 
     def _mark_stuck(self, now: float) -> None:
