@@ -888,16 +888,33 @@ def test_player_2000_unavailable_reload_control_is_not_eligible(dom_browser, att
     assert snap["retryToken"] is None
 
 
-@pytest.mark.parametrize(("attrs", "labelled"), [
-    ('disabled', 1), ('style="pointer-events:none"', 1), ('style="display:none"', 0),
+@pytest.mark.parametrize(("attrs", "labelled", "blocked"), [
+    ('disabled', 1, ["disabled"]),
+    ('aria-disabled="true"', 1, ["disabled"]),
+    ('style="pointer-events:none"', 1, ["pointer-events"]),
+    ('style="display:none"', 0, []),
 ])
-def test_player_2000_reports_why_no_reload_control_was_eligible(dom_browser, attrs, labelled):
+def test_player_2000_reports_why_no_reload_control_was_eligible(
+        dom_browser, attrs, labelled, blocked):
     set_dom(dom_browser, error_dom(button_attrs=attrs))
     diagnostics = dom_browser.evaluate(recovery.PLAYER_SNAPSHOT_JS)["diagnostics"]
     assert diagnostics["usable"] == 0
     assert diagnostics["labelled"] == labelled
+    assert diagnostics["blocked"] == blocked
     assert diagnostics["controls"] == len(diagnostics["labels"]) == labelled
     assert "2000" in diagnostics["text"]
+
+
+def test_player_2000_names_the_element_covering_the_reload_control(dom_browser):
+    set_dom(dom_browser, error_dom() + (
+        '<div data-a-target="player-overlay-click-handler" class="cover extra third" '
+        'style="position:fixed;inset:0"></div>'))
+    snap = dom_browser.evaluate(recovery.PLAYER_SNAPSHOT_JS)
+    assert snap["retryToken"] is None
+    [reason] = snap["diagnostics"]["blocked"]
+    assert reason.startswith("covered-by:div[player-overlay-click-handler].cover.extra@")
+    width, height = dom_browser.evaluate("[window.innerWidth, window.innerHeight]")
+    assert reason.endswith(f"/{width}x{height}")
 
 
 def test_player_2000_with_a_usable_control_has_no_diagnostics(dom_browser):
