@@ -121,6 +121,12 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
     - #119（PR #123，疊在 #122 上）：恢復期間每 30 秒記 periodic page check、狀態不變每 5 分鐘重記、播放器 60 秒未就緒記一行。
     - 12/02 02:42 部署後：hanasakich、yuuminkling 兩台先遇到 `profile_nondebug`，1 秒後 attach、播放就緒，第一輪 `Poll complete` 正常。整頁重載後備還沒被實際觸發過（12/02 的兩次 #2000 都自己恢復，見部署紀錄），只經過單元測試與模擬 DOM 驗證；下次發生時看 log 的 `action=page_reload`、`reload button unavailable` 與之後有沒有 `media_time_advanced` 或點數上升。
 
+## 12/07 起的 issue 處理（未部署）
+- #129 播放不起來的直播佔位（分支 `feat/log-blocked-player`，只加診斷 log，分配規則未改）：
+  - 12/07 調查（`watch_streak_observation.ndjson`）：taiga_hikari 12/01、12/03、12/04 三場都連續播放 1–2 小時；只有 12/05「會員台」那場，第一個視窗播約 2 分鐘（影片時間 118 秒）後 `<video>` 被重設成 `currentTime=0`、`readyState=0`；23:29 重開後播約 5 分鐘（影片時間 298 秒），23:35 起 `readyState=1`、`paused`、時間停在 0 直到 23:52；兩次停滯重啟後的視窗 `readyState=0` 一直到 00:31 關窗。同一頻道其他場正常、只有標題寫會員台的這場這樣，加上「播一小段就被換掉」的型態，較像訂閱者限定直播的預覽結束（推論，仍未從頁面內容確認）。
+  - 診斷：播放器「暫停且 `readyState < 2`」持續 1 分鐘時，記一行 `player blocked diagnostics`（播放器可見文字、按鈕、`data-a-target`、頁面上與 sub／preview／restrict 有關的元素、`<video>` 的 readyState／networkState／錯誤碼），之後同一狀態每 10 分鐘最多一行；開窗後 `player not ready after 60s` 時也記一行。只讀，不影響任何動作。原因：要先確認原因才決定分配規則怎麼改，這類直播不常遇到，log 要在下次發生時就有內容。
+  - 待使用者決定的做法（會改「停滯重啟」現行規則）：見 PR 說明與回報。
+
 ## 注意事項
 - 已知平台限制：11/06 的領取測試記錄過 `claim_platform_block: IntegrityCheckFailed`（原始檔在 `artifacts/`，12/01 已清掉）。
 - 根目錄仍有本機產物（build、dist、config.json、seen_videos.db*、debug-reorder.log），不要當成程式碼讀。12/01 經使用者同意清掉：repo 的 artifacts、release、work、backups、舊 logs、舊 browser_profile、build 與 dist 的舊建置；部署目錄裡 9/18 的原始碼副本、`.venv`、`backups`、`browser_profile_watch_only`、`debug-reorder.log`；`D:\skymiku` 下的 `hello_streamer-backups`、`hello_streamer_consolidation`、`hello_streamer_recovery`。`D:\Tools` 的 `HelloStreamer_backup_*` 沒有動。
