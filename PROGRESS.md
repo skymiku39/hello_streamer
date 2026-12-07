@@ -66,9 +66,15 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
 | 12/02 02:42 | #116–#119：#2000 整頁重載後備、停滯重啟保留其他台計時、恢復期間的診斷 log（PR #120–#123） | `bfb59a5` | `..._20261202_pre-player-2000-fixes`（含 config.json） |
 | 12/02 14:43 | #125 #2000 診斷行記錄重載按鈕不可用的原因（只加 log） | `a0600e5` | `..._20261202_pre-button-block-reason`（含 config.json） |
 
-目前部署內容等同分支 `feat/player-2000-button-block-reason` 的 `a0600e5`（`main` 的 `bfb59a5` 加上 #125，PR #126 已開、CI 三個平台通過、尚未合併；版本號仍是 1.3.3）：exe 與 `_internal` 共 1060 個檔案與 `dist` 雜湊一致；`_internal\VCRUNTIME140_1.dll` 是舊版殘留（`VCRUNTIME140.dll` 被鎖住導致舊 `_internal` 沒刪乾淨），新版不使用。12/01 確認鎖住 `VCRUNTIME140.dll` 的是程式開的專用 profile Chrome（停掉 HelloStreamer 後它還活著並載入了這個 DLL），所以每次部署都刪不掉；雜湊相同，不影響。
+目前部署內容等同分支 `feat/player-2000-button-block-reason` 的 `a0600e5`（`main` 的 `bfb59a5` 加上 #125；PR #126 已於 12/07 合併，`main` 的程式與部署版一致；版本號仍是 1.3.3）：exe 與 `_internal` 共 1060 個檔案與 `dist` 雜湊一致；`_internal\VCRUNTIME140_1.dll` 是舊版殘留（`VCRUNTIME140.dll` 被鎖住導致舊 `_internal` 沒刪乾淨），新版不使用。12/01 確認鎖住 `VCRUNTIME140.dll` 的是程式開的專用 profile Chrome（停掉 HelloStreamer 後它還活著並載入了這個 DLL），所以每次部署都刪不掉；雜湊相同，不影響。
 
-12/07 檢查（log 只留 12/05 21:29–12/07 09:30，12/02 14:43–12/05 21:29 已輪替掉、無法查）：程式執行中、輪詢正常，ERROR 0 行、`IntegrityCheckFailed` 0 次。#2000 只有一次：12/07 00:13:55 yuuminkling `paused_no_action`（30 秒前的檢查是 `playback=paused`），90 秒後 `media_time_advanced` 自己恢復，之後點數與寶箱正常。`reload button unavailable`（`blocked=[...]`）與 `action=page_reload` 在這段 log 都沒出現，#124、#125 的實機驗證仍未取得。`paused_no_action` 是否納入整頁重載仍待使用者決定（這是第二次觀察到同樣型態）。
+12/07 檢查（12/02 14:43 部署後連續執行到 12/07 09:33，同一個 pid 20912、約 4 天 19 小時）。資料來源有兩個：`stream_monitor.log` 只留 12/05 21:29 之後（之前已輪替掉）；`watch_streak_observation.ndjson` 涵蓋整段，但只有播放狀態、點數與開關窗，沒有 #2000 的動作紀錄。
+- 穩定性（整段，ndjson）：沒有超過 3 分鐘的紀錄空窗，開窗 115 次、關窗 114 次都是程式發起，受管頁面大多維持 2 個。
+- log 涵蓋的 36 小時：ERROR 0 行、`IntegrityCheckFailed` 0 次；寶箱偵測 242 次、伺服器確認 240 次，2 次未確認（12/06 02:31 4lianyun、18:34 gracya_leejia）都在 80 秒內重新偵測並確認；輪詢慢於間隔 4 次，最長 17.6 秒；停滯重啟 6 次都重新 attach。
+- **#124、#125 仍沒有實機驗證**：`action=page_reload`、`reload button unavailable`（`blocked=[...]`）在 log 裡 0 次。#2000 只有一次：12/07 00:13:55 yuuminkling `paused_no_action`（30 秒前的檢查是 `playback=paused`），90 秒後 `media_time_advanced` 自己恢復，之後點數與寶箱正常。這是第二次看到「先暫停、再 #2000」；是否納入整頁重載仍待使用者決定。12/02 14:43–12/05 21:29 有沒有 #2000 查不到。
+- 12/05 23:25–12/06 00:32 taiga_hikari（標題「會員台」）：開窗後約 2 分鐘起一直 `playback=paused`、`player not ready after 60s`，不是 #2000；停滯重啟 2 次（23:52、00:12）用完後放棄順位，00:32 關窗。整場只有 1 次點數上升，佔了一個位置約 1 小時，兩次重啟也連帶重開另一台。原因推論是訂閱者限定的直播（Claude 的推論，未確認），程式照現行規則處理，未修改。
+- 12/05 21:28–23:10 gracya_leejia 播放正常卻約 100 分鐘沒有點數（同時段 4lianyun 每半小時 8 次點數上升）：停滯重啟 2 次（21:48、22:08）、無點數 F5 2 次（22:39、23:09），23:10 起恢復。原因查不到。
+- 12/02 15:24–15:42 hayabi_zr 與 sumitaninasi 兩台同時暫停、影片時間不動約 15–18 分鐘（ndjson）；當時的 log 已輪替掉，原因與是否為 #2000 都查不到。
 
 12/02 02:42–14:33 檢查（部署 #116–#119 後）：ERROR 0 行、89 個寶箱全部伺服器確認、`IntegrityCheckFailed` 與 `ytInitialData` 0 次、沒有停滯重啟。11:16 與 11:22 程式各中斷約 5 分鐘，原因是 Windows 重開機兩次（第一次使用者從開始功能表、第二次 winlogon），不是崩潰；兩次都自動帶 `--silent` 啟動並在 15 秒內恢復。關機時 Windows 記錄 HelloStreamer「attempted to veto the shutdown」，程式也沒寫結束紀錄（未處理）。#2000 發生兩次，都在 yuuminkling、都在 2 分鐘門檻前自己恢復，`action=page_reload` 仍未出現（#124 續觀察）：
 - 07:05:16 `reload_button_unavailable`，62 秒後 `media_time_advanced`。#118 的診斷行第一次有內容：`usable=0 labelled=1 controls=10`，「重新載入播放器」按鈕找得到但被判定不可用，當時的 log 沒記是哪個條件（停用、`pointer-events`、中心點被蓋住）。#125 補上 `blocked=[...]`，14:43 部署，下次發生看這一欄。
