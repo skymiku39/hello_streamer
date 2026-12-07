@@ -122,6 +122,7 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
     - 12/02 02:42 部署後：hanasakich、yuuminkling 兩台先遇到 `profile_nondebug`，1 秒後 attach、播放就緒，第一輪 `Poll complete` 正常。整頁重載後備還沒被實際觸發過（12/02 的兩次 #2000 都自己恢復，見部署紀錄），只經過單元測試與模擬 DOM 驗證；下次發生時看 log 的 `action=page_reload`、`reload button unavailable` 與之後有沒有 `media_time_advanced` 或點數上升。
 
 ## 12/07 起的 issue 處理（未部署）
+- #130 主 log 保留時間（PR #133，12/07 合併，未部署）：`stream_monitor.log` 改成單檔 5 MB、15 份備份，共 80 MB。原因：實機每天約 7.5 MB（2 MB 約 6.5 小時），舊設定 6 × 2 MB 只留約 36 小時，12/02–12/05 的 #2000 與暫停事件因此查不到；80 MB 約 10 天，每週檢查一次還有餘裕，且仍有上限（#44）。沒採用「另寫一份關鍵事件 log」：要挑選事件、多一個檔案要維護，單純加大就夠。設定集中在 `runtime_diagnostics.py` 的 `create_application_log_handler`。部署後舊的 `.log.1`–`.5`（2 MB）沿用，之後依新上限輪替。
 - #132 Windows 關機（分支 `fix/allow-windows-shutdown`）：原因是 pystray 0.19.5 的系統匣隱藏視窗對沒有處理的訊息一律回 0，`WM_QUERYENDSESSION` 回 0 就是否決關機。12/07 對執行中的部署版（pid 20912）每個頂層視窗送 `WM_QUERYENDSESSION`：只有 pystray 登記的系統匣視窗回 0，Tk 等其他視窗都回 1。修正：在系統匣的訊息表加上 `WM_QUERYENDSESSION` 回 1；`WM_ENDSESSION`（確定結束）時先寫結束紀錄 `exit_reason=system_shutdown`，再讓 UI 執行緒跑正常結束流程，最多等 3 秒（Windows 約 5 秒後會跳出「應用程式正在阻止關機」）。原因：`WM_ENDSESSION` 回傳後程序隨時會被終止，結束紀錄要先寫；`RuntimeDiagnostics.finish` 改成只寫第一次的原因。依賴 pystray 的私有欄位 `_message_handlers`，欄位不存在時只記警告。Linux 的 SIGTERM 沒有處理。
 
 ## 注意事項

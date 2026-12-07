@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import logging.handlers
 import sys
 import threading
 import time
@@ -121,7 +120,10 @@ from stream_monitor.notifier import (
 from stream_monitor.page_assist_status import drain_page_assist_status
 from stream_monitor.platform_ports import PlatformServices
 from stream_monitor.portable_storage import portable_paths
-from stream_monitor.runtime_diagnostics import RuntimeDiagnostics
+from stream_monitor.runtime_diagnostics import (
+    RuntimeDiagnostics,
+    create_application_log_handler,
+)
 from stream_monitor.scroll_guard import ScrollRepaintGuard
 from stream_monitor.single_instance import SingleInstance
 from stream_monitor.startup import (
@@ -2644,9 +2646,7 @@ def main() -> None:
     log_file = portable_paths().application_log
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
-        file_handler = logging.handlers.RotatingFileHandler(
-            log_file, maxBytes=2 * 1024 * 1024, backupCount=5, encoding="utf-8",
-        )
+        file_handler = create_application_log_handler(log_file)
         file_handler.setLevel(logging.INFO)
         file_handler.setFormatter(logging.Formatter(log_fmt))
         root_logger.addHandler(file_handler)
