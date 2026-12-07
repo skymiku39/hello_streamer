@@ -128,6 +128,14 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
     - #119（PR #123，疊在 #122 上）：恢復期間每 30 秒記 periodic page check、狀態不變每 5 分鐘重記、播放器 60 秒未就緒記一行。
     - 12/02 02:42 部署後：hanasakich、yuuminkling 兩台先遇到 `profile_nondebug`，1 秒後 attach、播放就緒，第一輪 `Poll complete` 正常。整頁重載後備還沒被實際觸發過（12/02 的兩次 #2000 都自己恢復，見部署紀錄），只經過單元測試與模擬 DOM 驗證；下次發生時看 log 的 `action=page_reload`、`reload button unavailable` 與之後有沒有 `media_time_advanced` 或點數上升。
 
+## 12/07 接手後的觀察與待決事項
+- #131 第二次案例（12/07 09:10–09:30，sumitaninasi）：periodic page check 全程 `playback=playing`，09:10:13 之後 20 分鐘沒有點數上升，同時段 neipuduck 每 5 分鐘一次。09:30:13 停滯重啟，重開後 15 秒內領到寶箱、09:35 起每 5 分鐘恢復點數。停滯前的事件：08:59:10 排程刷新（F5 驗證通過），之後 09:00、09:05、09:10 仍有點數，看不出和刷新直接相關；沒有 raid、#2000 或換台。和 12/05 gracya_leejia 的共同點只有「播放中、另一台正常、重開後恢復」，原因仍查不到，繼續觀察（關閉條件：再一次並找出共同點就另開 bug，30 天內沒再出現就關閉）。
+- #124：12/07 10:19 前的 log 沒有新的 #2000，`action=page_reload` 與 `blocked=[...]` 仍是 0 次，繼續觀察。
+- #128 待使用者決定（Claude 的建議是 B）：
+  - A. 維持現狀：`paused_no_action` 只觀察，靠 20 分鐘停滯重啟兜底。不改決策，但卡住時最多損失約 20 分鐘點數，還會連帶重開另一台。
+  - B. 受管視窗的 `paused_no_action` 也啟動同一個 2 分鐘計時，沒有播放進度就整頁重載（沿用每頁 2 次上限與 F5 驗證），仍然不按重載按鈕、也不強制播放。理由：page assist 只附加在程式自己開的專用 profile 視窗，平常沒人會按暫停；兩次實例都在 90 秒內自己恢復，2 分鐘門檻不會打斷會自己好的情況。代價：使用者若手動在受管視窗暫停後剛好遇到 #2000，2 分鐘後頁面會被重載並恢復播放。
+  - C. 同 B，但門檻放寬到 5 分鐘：更保守，但卡住時多等 3 分鐘。
+
 ## 注意事項
 - 已知平台限制：11/06 的領取測試記錄過 `claim_platform_block: IntegrityCheckFailed`（原始檔在 `artifacts/`，12/01 已清掉）。
 - 根目錄仍有本機產物（build、dist、config.json、seen_videos.db*、debug-reorder.log），不要當成程式碼讀。12/01 經使用者同意清掉：repo 的 artifacts、release、work、backups、舊 logs、舊 browser_profile、build 與 dist 的舊建置；部署目錄裡 9/18 的原始碼副本、`.venv`、`backups`、`browser_profile_watch_only`、`debug-reorder.log`；`D:\skymiku` 下的 `hello_streamer-backups`、`hello_streamer_consolidation`、`hello_streamer_recovery`。`D:\Tools` 的 `HelloStreamer_backup_*` 沒有動。
