@@ -121,6 +121,9 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
     - #119（PR #123，疊在 #122 上）：恢復期間每 30 秒記 periodic page check、狀態不變每 5 分鐘重記、播放器 60 秒未就緒記一行。
     - 12/02 02:42 部署後：hanasakich、yuuminkling 兩台先遇到 `profile_nondebug`，1 秒後 attach、播放就緒，第一輪 `Poll complete` 正常。整頁重載後備還沒被實際觸發過（12/02 的兩次 #2000 都自己恢復，見部署紀錄），只經過單元測試與模擬 DOM 驗證；下次發生時看 log 的 `action=page_reload`、`reload button unavailable` 與之後有沒有 `media_time_advanced` 或點數上升。
 
+## 12/07 起的 issue 處理（未部署）
+- #130 主 log 保留時間（分支 `fix/keep-application-log-longer`）：`stream_monitor.log` 改成單檔 5 MB、15 份備份，共 80 MB。原因：實機每天約 7.5 MB（2 MB 約 6.5 小時），舊設定 6 × 2 MB 只留約 36 小時，12/02–12/05 的 #2000 與暫停事件因此查不到；80 MB 約 10 天，每週檢查一次還有餘裕，且仍有上限（#44）。沒採用「另寫一份關鍵事件 log」：要挑選事件、多一個檔案要維護，單純加大就夠。設定集中在 `runtime_diagnostics.py` 的 `create_application_log_handler`。部署後舊的 `.log.1`–`.5`（2 MB）沿用，之後依新上限輪替。
+
 ## 注意事項
 - 已知平台限制：11/06 的領取測試記錄過 `claim_platform_block: IntegrityCheckFailed`（原始檔在 `artifacts/`，12/01 已清掉）。
 - 根目錄仍有本機產物（build、dist、config.json、seen_videos.db*、debug-reorder.log），不要當成程式碼讀。12/01 經使用者同意清掉：repo 的 artifacts、release、work、backups、舊 logs、舊 browser_profile、build 與 dist 的舊建置；部署目錄裡 9/18 的原始碼副本、`.venv`、`backups`、`browser_profile_watch_only`、`debug-reorder.log`；`D:\skymiku` 下的 `hello_streamer-backups`、`hello_streamer_consolidation`、`hello_streamer_recovery`。`D:\Tools` 的 `HelloStreamer_backup_*` 沒有動。
