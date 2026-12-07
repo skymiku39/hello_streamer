@@ -16,6 +16,9 @@ logger = logging.getLogger(__name__)
 
 _ICON_SIZE = 64
 
+WM_QUERYENDSESSION = 0x0011
+WM_ENDSESSION = 0x0016
+
 _FONT_CANDIDATES = (
     ["arial.ttf"]
     if sys.platform == "win32"
@@ -48,6 +51,41 @@ def _create_icon_image() -> Image.Image:
     return img
 
 
+def install_session_end_handlers(
+    icon: object, on_session_end: Callable[[], None],
+) -> bool:
+    """Stop the Windows tray window from vetoing logoff/shutdown (#132).
+
+    pystray 0.19.5 answers every message it has no handler for with 0. For
+    ``WM_QUERYENDSESSION`` 0 means "do not end the session", so Windows logged
+    HelloStreamer as vetoing the shutdown. Answer TRUE instead, and on a
+    confirmed ``WM_ENDSESSION`` run *on_session_end* before returning: Windows
+    may terminate the process as soon as the handler returns.
+    """
+    handlers = getattr(icon, "_message_handlers", None)
+    if not isinstance(handlers, dict):
+        logger.warning(
+            "Tray icon has no message handler table; Windows shutdown "
+            "handling not installed",
+        )
+        return False
+
+    def _query_end_session(_wparam: int, _lparam: int) -> int:
+        return 1
+
+    def _end_session(wparam: int, _lparam: int) -> int:
+        if wparam:
+            try:
+                on_session_end()
+            except Exception:  # noqa: BLE001
+                logger.exception("Windows session end handler failed")
+        return 0
+
+    handlers[WM_QUERYENDSESSION] = _query_end_session
+    handlers[WM_ENDSESSION] = _end_session
+    return True
+
+
 class TrayIcon:
     """System tray icon with right-click menu.
 
@@ -68,8 +106,10 @@ class TrayIcon:
         on_watch_only: Callable[[], None] | None = None,
         on_stop: Callable[[], None] | None = None,
         get_mode: Callable[[], str] | None = None,
+        on_session_end: Callable[[], None] | None = None,
     ) -> None:
         self._on_show = on_show
+        self._on_session_end = on_session_end
         self._on_toggle_monitor = on_toggle_monitor
         self._on_watch_only = on_watch_only
         self._on_stop = on_stop
@@ -142,6 +182,8 @@ class TrayIcon:
             title=tr(self._tooltip_key),
             menu=menu,
         )
+        if sys.platform == "win32" and self._on_session_end is not None:
+            install_session_end_handlers(self._icon, self._on_session_end)
 
         self._unsub_i18n = i18n.subscribe(self._on_language_changed)
 

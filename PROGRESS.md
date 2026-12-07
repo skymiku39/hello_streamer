@@ -128,6 +128,14 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
     - #119（PR #123，疊在 #122 上）：恢復期間每 30 秒記 periodic page check、狀態不變每 5 分鐘重記、播放器 60 秒未就緒記一行。
     - 12/02 02:42 部署後：hanasakich、yuuminkling 兩台先遇到 `profile_nondebug`，1 秒後 attach、播放就緒，第一輪 `Poll complete` 正常。整頁重載後備還沒被實際觸發過（12/02 的兩次 #2000 都自己恢復，見部署紀錄），只經過單元測試與模擬 DOM 驗證；下次發生時看 log 的 `action=page_reload`、`reload button unavailable` 與之後有沒有 `media_time_advanced` 或點數上升。
 
+## 12/07 起的 issue 處理（未部署）
+- #130 主 log 保留時間（PR #133，12/07 合併，未部署）：`stream_monitor.log` 改成單檔 5 MB、15 份備份，共 80 MB。原因：實機每天約 7.5 MB（2 MB 約 6.5 小時），舊設定 6 × 2 MB 只留約 36 小時，12/02–12/05 的 #2000 與暫停事件因此查不到；80 MB 約 10 天，每週檢查一次還有餘裕，且仍有上限（#44）。沒採用「另寫一份關鍵事件 log」：要挑選事件、多一個檔案要維護，單純加大就夠。設定集中在 `runtime_diagnostics.py` 的 `create_application_log_handler`。部署後舊的 `.log.1`–`.5`（2 MB）沿用，之後依新上限輪替。
+- #132 Windows 關機（PR #134，12/07 合併，未部署）：原因是 pystray 0.19.5 的系統匣隱藏視窗對沒有處理的訊息一律回 0，`WM_QUERYENDSESSION` 回 0 就是否決關機。12/07 對執行中的部署版（pid 20912）每個頂層視窗送 `WM_QUERYENDSESSION`：只有 pystray 登記的系統匣視窗回 0，Tk 等其他視窗都回 1。修正：在系統匣的訊息表加上 `WM_QUERYENDSESSION` 回 1；`WM_ENDSESSION`（確定結束）時先寫結束紀錄 `exit_reason=system_shutdown`，再讓 UI 執行緒跑正常結束流程，最多等 3 秒（Windows 約 5 秒後會跳出「應用程式正在阻止關機」）。原因：`WM_ENDSESSION` 回傳後程序隨時會被終止，結束紀錄要先寫；`RuntimeDiagnostics.finish` 改成只寫第一次的原因。依賴 pystray 的私有欄位 `_message_handlers`，欄位不存在時只記警告。Linux 的 SIGTERM 沒有處理。
+- #129 播放不起來的直播佔位（PR #135，12/07 合併，未部署；只加診斷 log，分配規則未改）：
+  - 12/07 調查（`watch_streak_observation.ndjson`）：taiga_hikari 12/01、12/03、12/04 三場都連續播放 1–2 小時；只有 12/05「會員台」那場，第一個視窗播約 2 分鐘（影片時間 118 秒）後 `<video>` 被重設成 `currentTime=0`、`readyState=0`；23:29 重開後播約 5 分鐘（影片時間 298 秒），23:35 起 `readyState=1`、`paused`、時間停在 0 直到 23:52；兩次停滯重啟後的視窗 `readyState=0` 一直到 00:31 關窗。同一頻道其他場正常、只有標題寫會員台的這場這樣，加上「播一小段就被換掉」的型態，較像訂閱者限定直播的預覽結束（推論，仍未從頁面內容確認）。
+  - 診斷：播放器「暫停且 `readyState < 2`」持續 1 分鐘時，記一行 `player blocked diagnostics`（播放器可見文字、按鈕、`data-a-target`、頁面上與 sub／preview／restrict 有關的元素、`<video>` 的 readyState／networkState／錯誤碼），之後同一狀態每 10 分鐘最多一行；開窗後 `player not ready after 60s` 時也記一行。只讀，不影響任何動作。原因：要先確認原因才決定分配規則怎麼改，這類直播不常遇到，log 要在下次發生時就有內容。
+  - 待使用者決定的做法（會改「停滯重啟」現行規則）：做法是「暫停且影片約 5 分鐘沒載入 → 放棄本場順位、只關這個視窗、不觸發全部重開、下播前不再開」，另一個選項是開窗前從 Twitch 查直播是否限訂閱者（未查證）。等診斷 log 確認原因後再決定。
+
 ## 12/07 接手後的觀察與待決事項
 - #131 第二次案例（12/07 09:10–09:30，sumitaninasi）：periodic page check 全程 `playback=playing`，09:10:13 之後 20 分鐘沒有點數上升，同時段 neipuduck 每 5 分鐘一次。09:30:13 停滯重啟，重開後 15 秒內領到寶箱、09:35 起每 5 分鐘恢復點數。停滯前的事件：08:59:10 排程刷新（F5 驗證通過），之後 09:00、09:05、09:10 仍有點數，看不出和刷新直接相關；沒有 raid、#2000 或換台。和 12/05 gracya_leejia 的共同點只有「播放中、另一台正常、重開後恢復」，原因仍查不到，繼續觀察（關閉條件：再一次並找出共同點就另開 bug，30 天內沒再出現就關閉）。
 - #124：12/07 10:19 前的 log 沒有新的 #2000，`action=page_reload` 與 `blocked=[...]` 仍是 0 次，繼續觀察。

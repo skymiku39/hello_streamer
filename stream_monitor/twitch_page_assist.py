@@ -65,6 +65,11 @@ _F5_PLAYBACK_VERIFY_INTERVAL_S = 1.0
 _F5_PLAYBACK_VERIFY_MAX_GAP_S = 5.0
 _F5_PAGE_RETRY_DELAYS_S = (8.0, 20.0)
 _F5_REQUIRED_MEDIA_ADVANCES = 2
+# A video that has stopped loading (readyState < 2) while paused, e.g. when a
+# subscriber-only preview ends (#129). Logged once it lasts a minute, then at
+# most every 10 minutes while it stays that way.
+_PLAYER_BLOCK_LOG_AFTER_S = 60.0
+_PLAYER_BLOCK_LOG_REPEAT_S = 10 * 60.0
 
 # Best-effort DOM helpers. Twitch UI changes; failures are non-fatal.
 _FIND_GATE_JS = r"""
@@ -147,6 +152,71 @@ _PAGE_READY_JS = r"""
     readyState,
     paused,
     playbackReady: hasVideo && readyState >= 3
+  };
+})()
+"""
+
+# Read-only diagnostics for a player that stopped loading (#129). Records what
+# the player shows so the cause (e.g. a subscriber-only preview ending) can be
+# confirmed from the log; never drives assist decisions.
+_PLAYER_BLOCK_DIAG_JS = r"""
+(() => {
+  const visible = (el) => {
+    if (!(el instanceof Element)) return false;
+    const s = getComputedStyle(el);
+    if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) === 0) {
+      return false;
+    }
+    const r = el.getBoundingClientRect();
+    return r.width > 1 && r.height > 1;
+  };
+  const clean = (value) => String(value || "").replace(/\s+/g, " ").trim();
+  const player = [...document.querySelectorAll(
+    '[data-a-target="video-player"], [data-test-selector="video-player"], .video-player'
+  )].find(visible) || null;
+  const video = player ? [...player.querySelectorAll("video")].find(visible) || null : null;
+  const targets = [];
+  if (player) {
+    for (const el of player.querySelectorAll("[data-a-target], [data-test-selector]")) {
+      if (targets.length >= 15) break;
+      if (!visible(el)) continue;
+      const t = el.getAttribute("data-a-target") || el.getAttribute("data-test-selector");
+      if (t && !targets.includes(t)) targets.push(t);
+    }
+  }
+  // Subscriber/preview overlays may sit outside the player element.
+  const markers = [];
+  for (const el of document.querySelectorAll("[data-a-target], [data-test-selector]")) {
+    if (markers.length >= 10) break;
+    const t = el.getAttribute("data-a-target") || el.getAttribute("data-test-selector") || "";
+    if (!/sub|preview|restrict|unavailable|gate|upsell/i.test(t)) continue;
+    if (el.closest('[data-a-target="chat-scroller"], .chat-shell, .chat-room')) continue;
+    if (visible(el) && !markers.includes(t)) markers.push(t);
+  }
+  const buttons = [];
+  if (player) {
+    for (const el of player.querySelectorAll('button, [role="button"], a[href]')) {
+      if (buttons.length >= 10) break;
+      if (!visible(el)) continue;
+      const label = clean((el.innerText || "") + " " + (el.getAttribute("aria-label") || ""))
+        .slice(0, 40);
+      if (label && !buttons.includes(label)) buttons.push(label);
+    }
+  }
+  return {
+    playerPresent: !!player,
+    hasVideo: !!video,
+    readyState: video ? video.readyState : null,
+    paused: video ? video.paused : null,
+    currentTime: video && Number.isFinite(video.currentTime)
+      ? Math.round(video.currentTime) : null,
+    networkState: video ? video.networkState : null,
+    mediaError: video && video.error ? video.error.code : null,
+    source: video ? (video.currentSrc ? video.currentSrc.split(":")[0] : "none") : null,
+    targets,
+    markers,
+    buttons,
+    text: player ? clean(player.innerText).slice(0, 300) : ""
   };
 })()
 """
@@ -966,6 +1036,8 @@ class _PageAssistWorker:
         self._playback_state = "verifying"
         self._player_recovery = PlayerRecovery(url, self._stop, self._confirmed_offline)
         self._recovery_check_logged_at = float("-inf")
+        self._player_blocked_since: float | None = None
+        self._player_block_logged_at: float | None = None
         self._thread = threading.Thread(
             target=self._run,
             name=f"twitch-page-assist-{_url_key(url)[-24:]}",
@@ -1883,6 +1955,7 @@ class _PageAssistWorker:
         playback = self._playback_state
         if ready.get("hasVideo") and ready.get("paused"):
             playback = "paused"
+        self._track_player_block(client, ready)
         logger.info("Twitch page assist periodic page check for %s: "
                     "playback=%s theater=%s chat=%s", self.url, playback, theater, chat)
         if self._claim_blocked:
@@ -2188,7 +2261,50 @@ class _PageAssistWorker:
                 "Twitch page assist player not ready after %.0fs for %s",
                 _GATE_TIMEOUT_S, self.url,
             )
+            self._log_player_block(client, "not_ready_after_load")
         return False
+
+    def _track_player_block(self, client: CdpClient, ready: dict[str, Any]) -> None:
+        """Log what a paused, non-loading player shows (#129); no actions."""
+        try:
+            ready_state = int(ready.get("readyState") or 0)
+        except (TypeError, ValueError):
+            ready_state = 0
+        if not (ready.get("hasVideo") and ready.get("paused") and ready_state < 2):
+            self._player_blocked_since = None
+            self._player_block_logged_at = None
+            return
+        now = time.monotonic()
+        if self._player_blocked_since is None:
+            self._player_blocked_since = now
+            return
+        blocked_for = now - self._player_blocked_since
+        if blocked_for < _PLAYER_BLOCK_LOG_AFTER_S:
+            return
+        if (self._player_block_logged_at is not None
+                and now - self._player_block_logged_at < _PLAYER_BLOCK_LOG_REPEAT_S):
+            return
+        self._player_block_logged_at = now
+        self._log_player_block(client, f"paused_not_loading_{blocked_for:.0f}s")
+
+    def _log_player_block(self, client: CdpClient, reason: str) -> None:
+        try:
+            diag = client.evaluate(_PLAYER_BLOCK_DIAG_JS)
+        except Exception:
+            logger.debug("Player block diagnostics failed for %s", self.url, exc_info=True)
+            return
+        if not isinstance(diag, dict):
+            return
+        logger.info(
+            "Twitch page assist player blocked diagnostics for %s: reason=%s "
+            "player=%s video=%s readyState=%s paused=%s time=%s network=%s "
+            "error=%s source=%s targets=%r markers=%r buttons=%r text=%r",
+            self.url, reason, diag.get("playerPresent"), diag.get("hasVideo"),
+            diag.get("readyState"), diag.get("paused"), diag.get("currentTime"),
+            diag.get("networkState"), diag.get("mediaError"), diag.get("source"),
+            diag.get("targets"), diag.get("markers"), diag.get("buttons"),
+            diag.get("text"),
+        )
 
     def _probe_page_ready(self, client: CdpClient) -> dict[str, Any]:
         try:
