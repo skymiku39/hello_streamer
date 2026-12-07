@@ -100,6 +100,13 @@ class RuntimeDiagnostics:
                     self._crash_file = None
 
     def finish(self, reason: str) -> None:
+        """Write the exit record once; later calls keep the first reason.
+
+        A Windows shutdown records ``system_shutdown`` from the tray thread
+        before the normal exit path in ``main`` runs (#132).
+        """
+        if self.session.get("state") == "exited":
+            return
         self.session.update(
             state="exited", exit_reason=reason,
             ended_at=datetime.now(timezone.utc).isoformat(),

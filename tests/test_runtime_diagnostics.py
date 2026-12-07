@@ -99,3 +99,16 @@ def test_application_log_handler_rotates_within_the_cap(tmp_path, monkeypatch):
     ]
     assert all(path.stat().st_size <= 200 for path in tmp_path.iterdir())
     assert "line 099" in log_file.read_text(encoding="utf-8")
+
+
+def test_finish_keeps_the_first_exit_reason(tmp_path, monkeypatch):
+    # #132: a Windows session end records system_shutdown from the tray thread
+    # before main()'s normal exit path calls finish() again.
+    monkeypatch.setattr(rd.faulthandler, "is_enabled", lambda: True)
+    diagnostics = rd.RuntimeDiagnostics(tmp_path)
+    diagnostics.start("test")
+    diagnostics.finish("system_shutdown")
+    first = json.loads(diagnostics.path.read_text())
+    diagnostics.finish("tray_menu")
+    assert json.loads(diagnostics.path.read_text()) == first
+    assert first["exit_reason"] == "system_shutdown"
