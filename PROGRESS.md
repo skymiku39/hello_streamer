@@ -1,6 +1,6 @@
 # PROGRESS
 
-最後更新：2026-12-02
+最後更新：2026-12-07
 
 待辦一律放 GitHub issues（標題前綴 `[P1]`–`[P3]`，待觀察者加 `needs-observation` label）。一個 issue 對一個分支對一個 PR，PR 內文寫 `Closes #n`。本檔只留決策、現行規則與部署紀錄。
 
@@ -64,8 +64,16 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
 | 11/17 14:42 | 11/17 第二輪稽核：PR #93–#112（#49、#58、#66 與 16 個修正） | `54eda65` | `..._20261117_pre-audit-fixes`（含 config.json） |
 | 12/01 21:07 | v1.3.3（程式與 `54eda65` 相同，只有版本號） | `c32e14a` | `..._20261201_pre-v1.3.3`（含 config.json） |
 | 12/02 02:42 | #116–#119：#2000 整頁重載後備、停滯重啟保留其他台計時、恢復期間的診斷 log（PR #120–#123） | `bfb59a5` | `..._20261202_pre-player-2000-fixes`（含 config.json） |
+| 12/02 14:43 | #125 #2000 診斷行記錄重載按鈕不可用的原因（只加 log） | `a0600e5` | `..._20261202_pre-button-block-reason`（含 config.json） |
 
-目前部署內容等同 `main` 的 `bfb59a5`（v1.3.3 + #116–#119，版本號仍是 1.3.3）：exe 與 `_internal` 共 1060 個檔案與 `dist` 雜湊一致；`_internal\VCRUNTIME140_1.dll` 是舊版殘留（`VCRUNTIME140.dll` 被鎖住導致舊 `_internal` 沒刪乾淨），新版不使用。12/01 確認鎖住 `VCRUNTIME140.dll` 的是程式開的專用 profile Chrome（停掉 HelloStreamer 後它還活著並載入了這個 DLL），所以每次部署都刪不掉；雜湊相同，不影響。
+目前部署內容等同分支 `feat/player-2000-button-block-reason` 的 `a0600e5`（`main` 的 `bfb59a5` 加上 #125，PR #126 已開、CI 三個平台通過、尚未合併；版本號仍是 1.3.3）：exe 與 `_internal` 共 1060 個檔案與 `dist` 雜湊一致；`_internal\VCRUNTIME140_1.dll` 是舊版殘留（`VCRUNTIME140.dll` 被鎖住導致舊 `_internal` 沒刪乾淨），新版不使用。12/01 確認鎖住 `VCRUNTIME140.dll` 的是程式開的專用 profile Chrome（停掉 HelloStreamer 後它還活著並載入了這個 DLL），所以每次部署都刪不掉；雜湊相同，不影響。
+
+12/07 檢查（log 只留 12/05 21:29–12/07 09:30，12/02 14:43–12/05 21:29 已輪替掉、無法查）：程式執行中、輪詢正常，ERROR 0 行、`IntegrityCheckFailed` 0 次。#2000 只有一次：12/07 00:13:55 yuuminkling `paused_no_action`（30 秒前的檢查是 `playback=paused`），90 秒後 `media_time_advanced` 自己恢復，之後點數與寶箱正常。`reload button unavailable`（`blocked=[...]`）與 `action=page_reload` 在這段 log 都沒出現，#124、#125 的實機驗證仍未取得。`paused_no_action` 是否納入整頁重載仍待使用者決定（這是第二次觀察到同樣型態）。
+
+12/02 02:42–14:33 檢查（部署 #116–#119 後）：ERROR 0 行、89 個寶箱全部伺服器確認、`IntegrityCheckFailed` 與 `ytInitialData` 0 次、沒有停滯重啟。11:16 與 11:22 程式各中斷約 5 分鐘，原因是 Windows 重開機兩次（第一次使用者從開始功能表、第二次 winlogon），不是崩潰；兩次都自動帶 `--silent` 啟動並在 15 秒內恢復。關機時 Windows 記錄 HelloStreamer「attempted to veto the shutdown」，程式也沒寫結束紀錄（未處理）。#2000 發生兩次，都在 yuuminkling、都在 2 分鐘門檻前自己恢復，`action=page_reload` 仍未出現（#124 續觀察）：
+- 07:05:16 `reload_button_unavailable`，62 秒後 `media_time_advanced`。#118 的診斷行第一次有內容：`usable=0 labelled=1 controls=10`，「重新載入播放器」按鈕找得到但被判定不可用，當時的 log 沒記是哪個條件（停用、`pointer-events`、中心點被蓋住）。#125 補上 `blocked=[...]`，14:43 部署，下次發生看這一欄。
+- 06:24:50 `paused_no_action`，90 秒後自己恢復。錯誤前 30 秒的檢查是 `playback=paused`，程式當成使用者暫停、只觀察不動作；這條路徑不啟動 2 分鐘計時，沒自己恢復的話整頁重載後備不會介入，只能等 20 分鐘停滯重啟。受管視窗沒有人會按暫停，這次的暫停較像出錯的前兆（Claude 的推論）。要不要把它也納入整頁重載，會改變「出錯前已暫停不重載」的決策，待使用者決定。
+- 14:43 部署後：hayabi_zr、sumitaninasi 兩台 5 秒內 attach、播放就緒，沒有遇到 `profile_nondebug`；復原視窗重開時各有一次 `attach failed ... CDP connection closed during Page.enable`，1 秒後重試成功（12/01 的 log 也有 2 次，屬重啟時的暫時狀況）。
 
 12/01 21:07 部署 v1.3.3 後：`runtime-session.json` 的 version 為 1.3.3；啟動時 attach 了 5 個復原視窗，之後受管視窗剩 2 個；gracya_leejia、hanasakich 兩台先遇到 `profile_nondebug`，帶埠重開後 12 秒探索逾時，21:08:22 出現 `Twitch browser has no debugging endpoint; restarting playback windows`，關窗重開後 2.5 秒內兩台 attach、播放就緒，瀏覽器主程序帶 `--remote-debugging-port=62002`。這是 #21「瀏覽器還活著、需要關窗重開」那條路徑第一次實際發生，不需手動處理。`Skipped duplicate pending action` 0 行。
 
@@ -111,7 +119,7 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
     - #117（PR #120）：停滯重啟只把觸發的那台重新計時，其他佔位者保留已等的時間，重啟後 7 分鐘（`STALL_RESTART_GRACE_SECONDS`）內不再觸發。7 分鐘是 Claude 選的值：一次點數間隔約 5 分鐘加上重開與載入。
     - #118（PR #122，疊在 #121 上）：找不到按鈕時每次恢復記一行播放器可見按鈕與文字。
     - #119（PR #123，疊在 #122 上）：恢復期間每 30 秒記 periodic page check、狀態不變每 5 分鐘重記、播放器 60 秒未就緒記一行。
-    - 12/02 02:42 部署後：hanasakich、yuuminkling 兩台先遇到 `profile_nondebug`，1 秒後 attach、播放就緒，第一輪 `Poll complete` 正常。實際的 #2000 還沒有在新版上發生過，整頁重載後備只經過單元測試與模擬 DOM 驗證；下次發生時看 log 的 `action=page_reload`、`reload button unavailable` 與之後有沒有 `media_time_advanced` 或點數上升。
+    - 12/02 02:42 部署後：hanasakich、yuuminkling 兩台先遇到 `profile_nondebug`，1 秒後 attach、播放就緒，第一輪 `Poll complete` 正常。整頁重載後備還沒被實際觸發過（12/02 的兩次 #2000 都自己恢復，見部署紀錄），只經過單元測試與模擬 DOM 驗證；下次發生時看 log 的 `action=page_reload`、`reload button unavailable` 與之後有沒有 `media_time_advanced` 或點數上升。
 
 ## 注意事項
 - 已知平台限制：11/06 的領取測試記錄過 `claim_platform_block: IntegrityCheckFailed`（原始檔在 `artifacts/`，12/01 已清掉）。
