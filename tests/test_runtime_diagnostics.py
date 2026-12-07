@@ -65,3 +65,16 @@ def test_native_crash_file_stays_open_until_handler_is_disabled(tmp_path, monkey
     session.finish("requested")
     assert calls[-1] == "disabled"
     assert output.closed
+
+
+def test_finish_keeps_the_first_exit_reason(tmp_path, monkeypatch):
+    # #132: a Windows session end records system_shutdown from the tray thread
+    # before main()'s normal exit path calls finish() again.
+    monkeypatch.setattr(rd.faulthandler, "is_enabled", lambda: True)
+    diagnostics = rd.RuntimeDiagnostics(tmp_path)
+    diagnostics.start("test")
+    diagnostics.finish("system_shutdown")
+    first = json.loads(diagnostics.path.read_text())
+    diagnostics.finish("tray_menu")
+    assert json.loads(diagnostics.path.read_text()) == first
+    assert first["exit_reason"] == "system_shutdown"

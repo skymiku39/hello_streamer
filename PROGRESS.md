@@ -121,6 +121,9 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
     - #119（PR #123，疊在 #122 上）：恢復期間每 30 秒記 periodic page check、狀態不變每 5 分鐘重記、播放器 60 秒未就緒記一行。
     - 12/02 02:42 部署後：hanasakich、yuuminkling 兩台先遇到 `profile_nondebug`，1 秒後 attach、播放就緒，第一輪 `Poll complete` 正常。整頁重載後備還沒被實際觸發過（12/02 的兩次 #2000 都自己恢復，見部署紀錄），只經過單元測試與模擬 DOM 驗證；下次發生時看 log 的 `action=page_reload`、`reload button unavailable` 與之後有沒有 `media_time_advanced` 或點數上升。
 
+## 12/07 起的 issue 處理（未部署）
+- #132 Windows 關機（分支 `fix/allow-windows-shutdown`）：原因是 pystray 0.19.5 的系統匣隱藏視窗對沒有處理的訊息一律回 0，`WM_QUERYENDSESSION` 回 0 就是否決關機。12/07 對執行中的部署版（pid 20912）每個頂層視窗送 `WM_QUERYENDSESSION`：只有 pystray 登記的系統匣視窗回 0，Tk 等其他視窗都回 1。修正：在系統匣的訊息表加上 `WM_QUERYENDSESSION` 回 1；`WM_ENDSESSION`（確定結束）時先寫結束紀錄 `exit_reason=system_shutdown`，再讓 UI 執行緒跑正常結束流程，最多等 3 秒（Windows 約 5 秒後會跳出「應用程式正在阻止關機」）。原因：`WM_ENDSESSION` 回傳後程序隨時會被終止，結束紀錄要先寫；`RuntimeDiagnostics.finish` 改成只寫第一次的原因。依賴 pystray 的私有欄位 `_message_handlers`，欄位不存在時只記警告。Linux 的 SIGTERM 沒有處理。
+
 ## 注意事項
 - 已知平台限制：11/06 的領取測試記錄過 `claim_platform_block: IntegrityCheckFailed`（原始檔在 `artifacts/`，12/01 已清掉）。
 - 根目錄仍有本機產物（build、dist、config.json、seen_videos.db*、debug-reorder.log），不要當成程式碼讀。12/01 經使用者同意清掉：repo 的 artifacts、release、work、backups、舊 logs、舊 browser_profile、build 與 dist 的舊建置；部署目錄裡 9/18 的原始碼副本、`.venv`、`backups`、`browser_profile_watch_only`、`debug-reorder.log`；`D:\skymiku` 下的 `hello_streamer-backups`、`hello_streamer_consolidation`、`hello_streamer_recovery`。`D:\Tools` 的 `HelloStreamer_backup_*` 沒有動。
