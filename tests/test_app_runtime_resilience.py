@@ -381,3 +381,39 @@ def test_close_on_stop_recheck_is_bounded() -> None:
         scheduled.pop(0)()
 
     assert state["closed"] == App._CLOSE_ON_STOP_RECHECKS + 1
+
+
+def _session_end_probe(events, run_scheduled):
+    def after(delay, callback):
+        events.append("scheduled")
+        if run_scheduled:
+            threading.Thread(target=callback).start()
+
+    return SimpleNamespace(
+        _exit_recorder=lambda reason: events.append(("record", reason)),
+        after=after,
+        quit_app=lambda **kw: events.append(("quit", kw)),
+    )
+
+
+def test_session_end_records_exit_before_shutdown():
+    # #132: Windows may kill the process as soon as WM_ENDSESSION returns, so
+    # the exit record is written first, then the normal shutdown is awaited.
+    events = []
+    probe = _session_end_probe(events, run_scheduled=True)
+    App._on_system_session_end(probe)
+    assert events == [
+        ("record", "system_shutdown"),
+        "scheduled",
+        ("quit", {"reason": "system_shutdown"}),
+    ]
+
+
+def test_session_end_wait_is_bounded(monkeypatch, caplog):
+    monkeypatch.setattr(app_module, "SESSION_END_SHUTDOWN_TIMEOUT_SECONDS", 0.05)
+    events = []
+    probe = _session_end_probe(events, run_scheduled=False)
+    with caplog.at_level(logging.WARNING):
+        App._on_system_session_end(probe)
+    assert events == [("record", "system_shutdown"), "scheduled"]
+    assert "did not finish within" in caplog.text

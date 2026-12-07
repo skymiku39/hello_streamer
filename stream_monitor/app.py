@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
-import logging.handlers
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -120,7 +120,10 @@ from stream_monitor.notifier import (
 from stream_monitor.page_assist_status import drain_page_assist_status
 from stream_monitor.platform_ports import PlatformServices
 from stream_monitor.portable_storage import portable_paths
-from stream_monitor.runtime_diagnostics import RuntimeDiagnostics
+from stream_monitor.runtime_diagnostics import (
+    RuntimeDiagnostics,
+    create_application_log_handler,
+)
 from stream_monitor.scroll_guard import ScrollRepaintGuard
 from stream_monitor.single_instance import SingleInstance
 from stream_monitor.startup import (
@@ -138,6 +141,10 @@ from stream_monitor.viewer_engagement_model import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Windows shows "this app is preventing shutdown" after about 5 s, so the
+# normal shutdown gets at most 3 s once the session end is confirmed (#132).
+SESSION_END_SHUTDOWN_TIMEOUT_SECONDS = 3.0
 
 _REORDER_DEBUG_LOG = portable_paths().diagnostics_log
 _REORDER_DEBUG_MAX_BYTES = 2 * 1024 * 1024
@@ -222,6 +229,9 @@ class App(ctk.CTk):
         self._unallocated_closed_logged: set[str] = set()
         self._silent = silent
         self._truly_quitting = False
+        # Writes the durable exit record (RuntimeDiagnostics.finish); set by
+        # main() so a Windows session end can record it before being killed.
+        self._exit_recorder: Callable[[str], None] | None = None
         # The persisted snapshot's saved_at is only meaningful for the very
         # first monitor start (a long gap there means a stale cache that should
         # be wake-verified); later restarts seed from live row state instead.
@@ -294,6 +304,7 @@ class App(ctk.CTk):
             on_stop=lambda: self.after(0, self.on_stop),
             on_quit=lambda: self.quit_app(reason="tray_menu"),
             get_mode=lambda: self._controller.mode,
+            on_session_end=self._on_system_session_end,
         )
         self._tray.start()
 
@@ -359,6 +370,43 @@ class App(ctk.CTk):
             self._hide_window()
         else:
             self.quit_app(reason="window_close")
+
+    def set_exit_recorder(self, recorder: Callable[[str], None]) -> None:
+        self._exit_recorder = recorder
+
+    def _on_system_session_end(self) -> None:
+        """Windows logoff/shutdown confirmed (called on the tray thread, #132).
+
+        Windows may terminate the process as soon as this returns, so write
+        the exit record first, then give the normal shutdown a bounded time
+        on the UI thread to save config and close the database.
+        """
+        reason = "system_shutdown"
+        logger.info("Windows session is ending; shutting down: reason=%s", reason)
+        recorder = self._exit_recorder
+        if recorder is not None:
+            try:
+                recorder(reason)
+            except Exception:  # noqa: BLE001
+                logger.exception("Could not write the exit record for %s", reason)
+        done = threading.Event()
+
+        def _quit_on_ui_thread() -> None:
+            try:
+                self.quit_app(reason=reason)
+            finally:
+                done.set()
+
+        try:
+            self.after(0, _quit_on_ui_thread)
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not schedule shutdown for %s", reason)
+            return
+        if not done.wait(SESSION_END_SHUTDOWN_TIMEOUT_SECONDS):
+            logger.warning(
+                "Shutdown did not finish within %.0fs of Windows session end",
+                SESSION_END_SHUTDOWN_TIMEOUT_SECONDS,
+            )
 
     def quit_app(self, *, reason: str = "requested") -> None:
         """Full exit — called from tray menu or explicit quit."""
@@ -2598,9 +2646,7 @@ def main() -> None:
     log_file = portable_paths().application_log
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
-        file_handler = logging.handlers.RotatingFileHandler(
-            log_file, maxBytes=2 * 1024 * 1024, backupCount=5, encoding="utf-8",
-        )
+        file_handler = create_application_log_handler(log_file)
         file_handler.setLevel(logging.INFO)
         file_handler.setFormatter(logging.Formatter(log_fmt))
         root_logger.addHandler(file_handler)
@@ -2674,6 +2720,7 @@ def main() -> None:
     try:
         restore_managed_windows(data_dir)
         app = App(silent=silent)
+        app.set_exit_recorder(diagnostics.finish)
         exit_reason = "unexpected_mainloop_return"
         app.mainloop()
         exit_reason = getattr(app, "_exit_reason", exit_reason)
