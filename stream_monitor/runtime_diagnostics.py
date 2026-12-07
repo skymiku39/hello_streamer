@@ -5,6 +5,7 @@ from __future__ import annotations
 import faulthandler
 import json
 import logging
+import logging.handlers
 import os
 import sys
 from datetime import datetime, timezone
@@ -12,6 +13,22 @@ from pathlib import Path
 from typing import IO, Any
 
 logger = logging.getLogger(__name__)
+
+# The deployed build writes about 7.5 MB of application log a day. 16 files of
+# 5 MB (80 MB) keep roughly ten days, so a weekly review still sees the whole
+# week (#130). The previous 6 x 2 MB kept only about 36 hours.
+APPLICATION_LOG_MAX_BYTES = 5 * 1024 * 1024
+APPLICATION_LOG_BACKUP_COUNT = 15
+
+
+def create_application_log_handler(log_file: Path) -> logging.Handler:
+    """Size-capped rotating handler for the main application log."""
+    return logging.handlers.RotatingFileHandler(
+        log_file,
+        maxBytes=APPLICATION_LOG_MAX_BYTES,
+        backupCount=APPLICATION_LOG_BACKUP_COUNT,
+        encoding="utf-8",
+    )
 
 
 def process_job_membership() -> bool | None:
