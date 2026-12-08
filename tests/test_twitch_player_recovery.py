@@ -257,12 +257,57 @@ def test_only_verified_playback_restores_page_reloads(rig):
     assert rig.controller.page_reloads == 0
 
 
-def test_paused_before_error_never_asks_for_a_page_reload(rig):
+def test_paused_before_error_asks_for_a_page_reload_after_the_same_wait(rig, caplog):
+    # #128: managed windows are never paused by a person, so a pause right
+    # before #2000 gets the same 2 minute page reload fallback (no clicks).
+    rig.step(0, {**PLAYING, "paused": True})
+    with caplog.at_level("INFO"):
+        rig.step(30, NO_BUTTON)
+    assert "action=paused_no_action" in caplog.text
+    rig.step(30 + recovery.PAGE_RELOAD_AFTER_S - 1)
+    assert not rig.controller.page_reload_due()
+    rig.step(30 + recovery.PAGE_RELOAD_AFTER_S)
+    assert rig.controller.page_reload_due()
+    assert rig.clicks == []
+
+
+def test_paused_at_error_asks_for_a_page_reload_but_never_clicks(rig):
+    paused_error = {**ERROR, "hasVideo": True, "readyState": 4, "paused": True}
+    rig.step(0, paused_error)
+    rig.step(recovery.PAGE_RELOAD_AFTER_S)
+    assert rig.controller.page_reload_due()
+    assert rig.clicks == []
+
+
+def test_paused_before_error_recovering_alone_needs_no_reload(rig):
     rig.step(0, {**PLAYING, "paused": True})
     rig.step(30, NO_BUTTON)
-    rig.step(30 + 10 * recovery.PAGE_RELOAD_AFTER_S)
-    assert rig.controller.active
+    for at in (60, 90, 120):
+        rig.step(at, {**PLAYING, "currentTime": at})
+    assert not rig.controller.active
+    rig.step(30 + recovery.PAGE_RELOAD_AFTER_S)
     assert not rig.controller.page_reload_due()
+
+
+def test_worker_reloads_a_page_that_was_paused_before_2000(rig, monkeypatch):
+    worker = assist._PageAssistWorker(URL, 1234, ViewerEngagementSettings(
+        enabled=True, page_assist_enabled=True, auto_refresh=False, theater_mode=False))
+    worker._player_recovery = rig.controller
+    monkeypatch.setattr(worker, "_probe_page_ready", lambda c: {})
+    monkeypatch.setattr(worker, "_sleep", lambda seconds: True)
+    monkeypatch.setattr(assist.time, "monotonic", lambda: rig.clock[0])
+    rig.snapshot = {**PLAYING, "paused": True}
+    assert worker._check_page(rig.client) is False
+    # The pre-reload snapshot still shows a playable paused video.
+    rig.snapshot = {**NO_BUTTON, "hasVideo": True, "readyState": 4, "paused": True}
+    rig.clock[0] = 30
+    assert worker._check_page(rig.client) is False
+    rig.clock[0] = 30 + recovery.PAGE_RELOAD_AFTER_S
+    assert worker._check_page(rig.client) is True
+    rig.client.reload.assert_called_once()
+    assert rig.controller.page_reloads == 1
+    assert worker._f5_verification_active
+    assert not worker._f5_was_paused_before_refresh
 
 
 def test_worker_reloads_the_page_when_the_button_never_appears(rig, monkeypatch):
