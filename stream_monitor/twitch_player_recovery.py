@@ -326,9 +326,12 @@ class PlayerRecovery:
             self._reset_samples()
             return
         if paused or self._paused_before_error:
-            # Never resume a user's paused video. Observe only until they play.
+            # Never click the player's buttons on a paused video. Only managed
+            # windows run page assist and nobody pauses them, so a pause right
+            # before #2000 is treated as part of the failure (#128): without
+            # progress the same 2 minute full-page reload fallback applies.
             self.retry_at = self.verify_until = None
-            self._stuck_since = None
+            self._mark_stuck(now)
             self._report("player_2000_unverified", "paused_no_action")
             return
         if not error:

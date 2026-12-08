@@ -65,6 +65,7 @@ _F5_PLAYBACK_VERIFY_INTERVAL_S = 1.0
 _F5_PLAYBACK_VERIFY_MAX_GAP_S = 5.0
 _F5_PAGE_RETRY_DELAYS_S = (8.0, 20.0)
 _F5_REQUIRED_MEDIA_ADVANCES = 2
+_PLAYER_2000_RELOAD_REASON = "player 2000 unresolved"
 # A video that has stopped loading (readyState < 2) while paused, e.g. when a
 # subscriber-only preview ends (#129). Logged once it lasts a minute, then at
 # most every 10 minutes while it stays that way.
@@ -1910,7 +1911,7 @@ class _PageAssistWorker:
             if self._player_recovery.page_reload_due():
                 # The player's own reload button never became usable (#116).
                 self._player_recovery.begin_page_reload()
-                if self._reload_page(client, reason="player 2000 unresolved"):
+                if self._reload_page(client, reason=_PLAYER_2000_RELOAD_REASON):
                     self._start_f5_verification(reset_budget=True)
                     return True
                 return False
@@ -2349,7 +2350,11 @@ class _PageAssistWorker:
     def _reload_page(self, client: CdpClient, *, reason: str) -> bool:
         user_requested = reason == "F5 points-stall check"
         is_recovery_retry = reason.startswith("F5 recovery retry")
-        if not is_recovery_retry:
+        if reason == _PLAYER_2000_RELOAD_REASON:
+            # #128: a pause before #2000 is part of the failure, not a user
+            # choice; reload anyway and expect playback afterwards.
+            self._f5_was_paused_before_refresh = False
+        elif not is_recovery_retry:
             self._f5_was_paused_before_refresh = False
             try:
                 before = client.evaluate(PLAYER_SNAPSHOT_JS)
