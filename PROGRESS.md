@@ -65,8 +65,9 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
 | 12/01 21:07 | v1.3.3（程式與 `54eda65` 相同，只有版本號） | `c32e14a` | `..._20261201_pre-v1.3.3`（含 config.json） |
 | 12/02 02:42 | #116–#119：#2000 整頁重載後備、停滯重啟保留其他台計時、恢復期間的診斷 log（PR #120–#123） | `bfb59a5` | `..._20261202_pre-player-2000-fixes`（含 config.json） |
 | 12/02 14:43 | #125 #2000 診斷行記錄重載按鈕不可用的原因（只加 log） | `a0600e5` | `..._20261202_pre-button-block-reason`（含 config.json） |
+| 12/08 12:02 | v1.3.4：#120–#123、#126、#133–#136（#2000 整頁重載含出錯前已暫停、Windows 關機、log 保留約 10 天、診斷 log） | `release/v1.3.4` 的 `5961e44`（程式與 main `dd9e6fe` 相同） | `..._20261208_pre-v1.3.4`（含 config.json） |
 
-目前部署內容等同分支 `feat/player-2000-button-block-reason` 的 `a0600e5`（`main` 的 `bfb59a5` 加上 #125；PR #126 已於 12/07 合併，`main` 的程式與部署版一致；版本號仍是 1.3.3）：exe 與 `_internal` 共 1060 個檔案與 `dist` 雜湊一致；`_internal\VCRUNTIME140_1.dll` 是舊版殘留（`VCRUNTIME140.dll` 被鎖住導致舊 `_internal` 沒刪乾淨），新版不使用。12/01 確認鎖住 `VCRUNTIME140.dll` 的是程式開的專用 profile Chrome（停掉 HelloStreamer 後它還活著並載入了這個 DLL），所以每次部署都刪不掉；雜湊相同，不影響。
+目前部署內容是 v1.3.4（12/08 12:02 部署）：exe 與 `_internal` 共 1066 個檔案與 `dist` 雜湊一致（VCRUNTIME 兩個 DLL 被鎖住未覆蓋，內容相同）。`config.json` 沿用，含 12/08 11:30 改的寶箱設定（檢查 5–10 秒、延遲 0–1 秒）。啟動後兩台重新 attach（第一次 attach 失敗、1 秒後重試成功，log 有 2 個 Traceback，和 12/07 停滯重啟時相同），12:03:34 asbs5263 寶箱 `delay=0.1s`、1.1 秒內伺服器確認。上一個執行個體被直接結束，所以啟動時有一行「Previous application session ended without an exit record」，屬預期。
 
 12/07 檢查（12/02 14:43 部署後連續執行到 12/07 09:33，同一個 pid 20912、約 4 天 19 小時）。資料來源有兩個：`stream_monitor.log` 只留 12/05 21:29 之後（之前已輪替掉）；`watch_streak_observation.ndjson` 涵蓋整段，但只有播放狀態、點數與開關窗，沒有 #2000 的動作紀錄。
 - 穩定性（整段，ndjson）：沒有超過 3 分鐘的紀錄空窗，開窗 115 次、關窗 114 次都是程式發起，受管頁面大多維持 2 個。
@@ -128,14 +129,14 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
     - #119（PR #123，疊在 #122 上）：恢復期間每 30 秒記 periodic page check、狀態不變每 5 分鐘重記、播放器 60 秒未就緒記一行。
     - 12/02 02:42 部署後：hanasakich、yuuminkling 兩台先遇到 `profile_nondebug`，1 秒後 attach、播放就緒，第一輪 `Poll complete` 正常。整頁重載後備還沒被實際觸發過（12/02 的兩次 #2000 都自己恢復，見部署紀錄），只經過單元測試與模擬 DOM 驗證；下次發生時看 log 的 `action=page_reload`、`reload button unavailable` 與之後有沒有 `media_time_advanced` 或點數上升。
 
-## 12/07 起的 issue 處理（未部署）
-- #130 主 log 保留時間（PR #133，12/07 合併，未部署）：`stream_monitor.log` 改成單檔 5 MB、15 份備份，共 80 MB。原因：實機每天約 7.5 MB（2 MB 約 6.5 小時），舊設定 6 × 2 MB 只留約 36 小時，12/02–12/05 的 #2000 與暫停事件因此查不到；80 MB 約 10 天，每週檢查一次還有餘裕，且仍有上限（#44）。沒採用「另寫一份關鍵事件 log」：要挑選事件、多一個檔案要維護，單純加大就夠。設定集中在 `runtime_diagnostics.py` 的 `create_application_log_handler`。部署後舊的 `.log.1`–`.5`（2 MB）沿用，之後依新上限輪替。
-- #132 Windows 關機（PR #134，12/07 合併，未部署）：原因是 pystray 0.19.5 的系統匣隱藏視窗對沒有處理的訊息一律回 0，`WM_QUERYENDSESSION` 回 0 就是否決關機。12/07 對執行中的部署版（pid 20912）每個頂層視窗送 `WM_QUERYENDSESSION`：只有 pystray 登記的系統匣視窗回 0，Tk 等其他視窗都回 1。修正：在系統匣的訊息表加上 `WM_QUERYENDSESSION` 回 1；`WM_ENDSESSION`（確定結束）時先寫結束紀錄 `exit_reason=system_shutdown`，再讓 UI 執行緒跑正常結束流程，最多等 3 秒（Windows 約 5 秒後會跳出「應用程式正在阻止關機」）。原因：`WM_ENDSESSION` 回傳後程序隨時會被終止，結束紀錄要先寫；`RuntimeDiagnostics.finish` 改成只寫第一次的原因。依賴 pystray 的私有欄位 `_message_handlers`，欄位不存在時只記警告。Linux 的 SIGTERM 沒有處理。
-- #129 播放不起來的直播佔位（PR #135，12/07 合併，未部署；只加診斷 log，分配規則未改）：
+## 12/07 起的 issue 處理（v1.3.4，12/08 部署）
+- #130 主 log 保留時間（PR #133，12/07 合併）：`stream_monitor.log` 改成單檔 5 MB、15 份備份，共 80 MB。原因：實機每天約 7.5 MB（2 MB 約 6.5 小時），舊設定 6 × 2 MB 只留約 36 小時，12/02–12/05 的 #2000 與暫停事件因此查不到；80 MB 約 10 天，每週檢查一次還有餘裕，且仍有上限（#44）。沒採用「另寫一份關鍵事件 log」：要挑選事件、多一個檔案要維護，單純加大就夠。設定集中在 `runtime_diagnostics.py` 的 `create_application_log_handler`。部署後舊的 `.log.1`–`.5`（2 MB）沿用，之後依新上限輪替。
+- #132 Windows 關機（PR #134，12/07 合併）：原因是 pystray 0.19.5 的系統匣隱藏視窗對沒有處理的訊息一律回 0，`WM_QUERYENDSESSION` 回 0 就是否決關機。12/07 對執行中的部署版（pid 20912）每個頂層視窗送 `WM_QUERYENDSESSION`：只有 pystray 登記的系統匣視窗回 0，Tk 等其他視窗都回 1。修正：在系統匣的訊息表加上 `WM_QUERYENDSESSION` 回 1；`WM_ENDSESSION`（確定結束）時先寫結束紀錄 `exit_reason=system_shutdown`，再讓 UI 執行緒跑正常結束流程，最多等 3 秒（Windows 約 5 秒後會跳出「應用程式正在阻止關機」）。原因：`WM_ENDSESSION` 回傳後程序隨時會被終止，結束紀錄要先寫；`RuntimeDiagnostics.finish` 改成只寫第一次的原因。依賴 pystray 的私有欄位 `_message_handlers`，欄位不存在時只記警告。Linux 的 SIGTERM 沒有處理。
+- #129 播放不起來的直播佔位（PR #135，12/07 合併；只加診斷 log，分配規則未改）：
   - 12/07 調查（`watch_streak_observation.ndjson`）：taiga_hikari 12/01、12/03、12/04 三場都連續播放 1–2 小時；只有 12/05「會員台」那場，第一個視窗播約 2 分鐘（影片時間 118 秒）後 `<video>` 被重設成 `currentTime=0`、`readyState=0`；23:29 重開後播約 5 分鐘（影片時間 298 秒），23:35 起 `readyState=1`、`paused`、時間停在 0 直到 23:52；兩次停滯重啟後的視窗 `readyState=0` 一直到 00:31 關窗。同一頻道其他場正常、只有標題寫會員台的這場這樣，加上「播一小段就被換掉」的型態，較像訂閱者限定直播的預覽結束（推論，仍未從頁面內容確認）。
   - 診斷：播放器「暫停且 `readyState < 2`」持續 1 分鐘時，記一行 `player blocked diagnostics`（播放器可見文字、按鈕、`data-a-target`、頁面上與 sub／preview／restrict 有關的元素、`<video>` 的 readyState／networkState／錯誤碼），之後同一狀態每 10 分鐘最多一行；開窗後 `player not ready after 60s` 時也記一行。只讀，不影響任何動作。原因：要先確認原因才決定分配規則怎麼改，這類直播不常遇到，log 要在下次發生時就有內容。
   - 12/07 使用者決定：等診斷 log 確認原因後再改分配規則。提出的做法（會改「停滯重啟」現行規則）：做法是「暫停且影片約 5 分鐘沒載入 → 放棄本場順位、只關這個視窗、不觸發全部重開、下播前不再開」，另一個選項是開窗前從 Twitch 查直播是否限訂閱者（未查證）。等診斷 log 確認原因後再決定。
-- #128 出錯前已暫停（`paused_no_action`）也整頁重載（PR #136，12/08 合併，未部署）：12/07 使用者選 B，改變「出錯前已暫停不重載」的決策。做法：仍不按播放器按鈕，但同樣在 2 分鐘沒有播放進度後整頁重載（每頁 2 次、F5 驗證）；`_reload_page` 對 #2000 的重載不再因「重載前是暫停」而略過，重載後照常驗證播放。原因：page assist 只附加在程式專用 profile 開的視窗，沒人會按暫停；12/02、12/07 兩次都是先暫停再 #2000，暫停較像出錯前兆；兩次都 90 秒內自己恢復，2 分鐘不會打斷。代價：使用者在受管視窗手動暫停又剛好 #2000 時，2 分鐘後會被重載並恢復播放。
+- #128 出錯前已暫停（`paused_no_action`）也整頁重載（PR #136，12/08 合併）：12/07 使用者選 B，改變「出錯前已暫停不重載」的決策。做法：仍不按播放器按鈕，但同樣在 2 分鐘沒有播放進度後整頁重載（每頁 2 次、F5 驗證）；`_reload_page` 對 #2000 的重載不再因「重載前是暫停」而略過，重載後照常驗證播放。原因：page assist 只附加在程式專用 profile 開的視窗，沒人會按暫停；12/02、12/07 兩次都是先暫停再 #2000，暫停較像出錯前兆；兩次都 90 秒內自己恢復，2 分鐘不會打斷。代價：使用者在受管視窗手動暫停又剛好 #2000 時，2 分鐘後會被重載並恢復播放。
 
 ## 12/07 接手後的觀察與待決事項
 - #131 第二次案例（12/07 09:10–09:30，sumitaninasi）：periodic page check 全程 `playback=playing`，09:10:13 之後 20 分鐘沒有點數上升，同時段 neipuduck 每 5 分鐘一次。09:30:13 停滯重啟，重開後 15 秒內領到寶箱、09:35 起每 5 分鐘恢復點數。停滯前的事件：08:59:10 排程刷新（F5 驗證通過），之後 09:00、09:05、09:10 仍有點數，看不出和刷新直接相關；沒有 raid、#2000 或換台。和 12/05 gracya_leejia 的共同點只有「播放中、另一台正常、重開後恢復」，原因仍查不到，繼續觀察（關閉條件：再一次並找出共同點就另開 bug，30 天內沒再出現就關閉）。
@@ -143,7 +144,7 @@ Hello Streamer（套件名 `stream_monitor`）：桌面實況監控工具（Cust
 - 12/07 16:43–16:57 新的警告：gracya_leejia 與 daemoncasoul 每 30 秒 `theater failed (state=off)` 共 35 次（前 5 個輪替檔是 0 次），16:57:43 兩台同時自己恢復。期間播放與點數正常，使用者表示當時可能在受管視窗的聊天室打字：程式在按鈕點擊失敗後會送 Alt+T，焦點在輸入框時 Twitch 不處理快捷鍵，使用者補充兩台都有打字、也調整過視窗大小，可解釋兩台同時失敗；結論：使用者操作造成，不是程式問題，不開 issue。
 - 寶箱改成看到就領（12/08 11:30，使用者要求）：部署版 `config.json` 的 `claim_poll_seconds` 45–90 → 5–10、`claim_delay_seconds` 2–12 → 0–1（兩者都是程式允許的下限）。原因：使用者要寶箱出現就領，原本最久約 100 秒才領。做法：備份為 `config.json.bak-20261208-claim`，結束程序（實機版沒有外部結束的方式、系統匣無法操作）、改值、以 `--silent` 重開。只改設定、沒改程式，程式預設值仍是 45–90／2–12。已驗證：重開後第一個寶箱 11:40:07 hayabi_zr 偵測到即以 `delay=0.6s` 點擊，1.5 秒內伺服器確認。
 - #124：12/07 10:19 前的 log 沒有新的 #2000，`action=page_reload` 與 `blocked=[...]` 仍是 0 次，繼續觀察。
-- #128：12/07 使用者選 B，已實作並以 PR #136 於 12/08 合併（未部署），細節見上方「12/07 起的 issue 處理」。
+- #128：12/07 使用者選 B，已實作並以 PR #136 於 12/08 合併，v1.3.4 已部署，細節見上方「12/07 起的 issue 處理」。
 
 ## 注意事項
 - 已知平台限制：11/06 的領取測試記錄過 `claim_platform_block: IntegrityCheckFailed`（原始檔在 `artifacts/`，12/01 已清掉）。
